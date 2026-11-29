@@ -72,13 +72,13 @@ export const BEARTEC_THEME: ShopTheme = {
 
 export const FALCON_THEME: ShopTheme = {
   id: 'falcon',
-  brand: 'Falcon PL',
+  brand: 'Falcon FPL',
   collectionHandle: 'falcon',
-  logo: { src: '/shop-assets/falcon-coin.webp', alt: 'Falcon PL', height: 34, round: true },
+  logo: { src: '/shop-assets/falcon-coin.webp', alt: 'Falcon FPL', height: 34, round: true },
   homeHref: 'https://falcon-fpl.com',
   copy: {
-    pageTitle: 'Falcon PL Shop — coin merch',
-    metaDescription: 'Falcon PL coin merch: tees, hoodies, caps and stickers.',
+    pageTitle: 'Falcon FPL Shop — coin merch',
+    metaDescription: 'Falcon FPL coin merch: tees, hoodies, caps and stickers.',
     intro: 'Coin collection',
     categoryHint: 'for styles',
     productHint: 'to pick colour & size',

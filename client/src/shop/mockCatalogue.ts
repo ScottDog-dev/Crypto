@@ -105,12 +105,12 @@ const BEARTEC: MockDef[] = [
   { id: 'bt-sticker', title: 'Bumper Sticker', tagline: 'Kiss-cut, 15 × 3.75 in', category: 'stickers', colours: [['White', 'bt-sticker']], price: () => 9 },
 ];
 
-/** Falcon: every design in "coin only" and "coin + FALCON PL" text versions, dark and light. */
+/** Falcon: every design in "coin only" and "coin + FALCON FPL" text versions, dark and light. */
 function falconDefs(): MockDef[] {
-  const versions: Array<[string, string]> = [['coin', 'Coin only'], ['text', 'Coin + FALCON PL']];
+  const versions: Array<[string, string]> = [['coin', 'Coin only'], ['text', 'Coin + FALCON FPL']];
   const defs: MockDef[] = [];
   for (const [v, label] of versions) {
-    const suffix = v === 'text' ? ' + FALCON PL' : '';
+    const suffix = v === 'text' ? ' + FALCON FPL' : '';
     // Text versions use Printful's own light mockups for White/Natural/Sand; everything
     // else is our print file composited onto Printful's blank-garment photo.
     const t = v === 'text';
