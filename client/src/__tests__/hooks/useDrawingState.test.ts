@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { renderHook, act } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { useDrawingState } from '@/hooks/useDrawingState'

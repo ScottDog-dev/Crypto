@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { render, screen, within } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import type { ReactElement } from 'react'
@@ -61,7 +61,7 @@ describe('Marketing homepage', () => {
     expect(screen.getByTestId('risk-line')).toHaveTextContent(
       'Educational only. Not financial advice. You can lose money.'
     )
-    expect(screen.getByTestId('marketing-footer')).toHaveTextContent('© 2026 BEARTEC LTD (17166952).')
+    expect(screen.getByTestId('marketing-footer')).toHaveTextContent('© 2026 Scott Thomas Reynolds.')
     expect(screen.getByText('Privacy')).toBeInTheDocument()
     expect(screen.getByText('Terms')).toBeInTheDocument()
     expect(screen.getByText('Contact')).toBeInTheDocument()
@@ -118,12 +118,12 @@ describe('Canonical public pages', () => {
     const privacy = renderPage(<CryptoPrivacy />)
     expect(privacy.container).not.toHaveTextContent('Replit')
     expect(privacy.container).toHaveTextContent('Clerk')
-    expect(privacy.container).toHaveTextContent('© 2026 BEARTEC LTD (17166952)')
+    expect(privacy.container).toHaveTextContent('© 2026 Scott Thomas Reynolds')
     privacy.unmount()
 
     const terms = renderPage(<CryptoTerms />)
     expect(terms.container).not.toHaveTextContent('Replit')
     expect(terms.container).toHaveTextContent('Clerk')
-    expect(terms.container).toHaveTextContent('© 2026 BEARTEC LTD (17166952)')
+    expect(terms.container).toHaveTextContent('© 2026 Scott Thomas Reynolds')
   })
 })

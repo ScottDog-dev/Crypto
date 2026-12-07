@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import type { MultiTFInsights, TradeIdea } from '@/lib/cryptoAiTradePlans';
 import { formatTickerDisplay } from '@/lib/chart/priceUtils';
 import {
@@ -108,7 +108,7 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
 
 const IMAGE_DISCLAIMER =
   'Educational technical scenario from automated software. Not financial advice or a recommendation to buy, sell or hold. ' +
-  'BEARTEC LTD is not FCA-authorised. Cryptoassets are high risk; you can lose all the money you put in.';
+  'BearTec Crypto is not FCA-authorised. Cryptoassets are high risk; you can lose all the money you put in.';
 
 /** Two-line not-advice notice drawn above the footer stamp on every exported image. */
 function drawImageDisclaimer(ctx: CanvasRenderingContext2D, x: number, y: number, maxWidth: number): void {

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { Helmet } from 'react-helmet-async';
 import { useLocation } from 'wouter';
 import { OG_IMAGE, OG_IMAGE_ALT, canonicalUrl } from '@/seo/publicRoutes';

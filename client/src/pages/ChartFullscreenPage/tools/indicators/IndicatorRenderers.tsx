@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * @fileoverview Indicator Renderers
  * @description Collection of indicator renderer components, each responsible

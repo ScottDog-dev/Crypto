@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 // client/src/lib/sendService.ts
 // Multi-chain send transaction service with gas estimation and broadcasting
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { Component, ReactNode } from 'react';
 import { ErrorHandler } from '@/lib/errorHandler';
 import { recoverFromChunkError } from '@/lib/chunkRecovery';

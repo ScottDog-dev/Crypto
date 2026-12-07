@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { EmaSmaModal } from '@/components/indicators';
 import { OscillatorSelectorModal } from '@/components/modals/OscillatorSelectorModal';
 import { SMCSettingsModal } from '@/components/modals/SMCSettingsModal';

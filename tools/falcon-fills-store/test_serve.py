@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 """Unit + HTTP tests for the Falcon market data API. No live network, no secrets printed."""
 from __future__ import annotations
 

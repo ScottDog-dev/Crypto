@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /** Shop launch promo: shared copy, dismissal key and where the announcement bar shows. */
 
 export const SHOP_PROMO_DISMISS_KEY = 'bt_shop_promo_dismissed_v1';

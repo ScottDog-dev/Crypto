@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Three-wheel merch shop front. Wheel 1: category → wheel 2: product → wheel 3: colour
  * (+ size chips). Swipe up / scroll down / ↓ / tap the centre card to go to the next

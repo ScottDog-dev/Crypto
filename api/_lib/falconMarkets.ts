@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Falcon PL testnet 2300 market metadata (validated against live
  * fpl_orderBook price_scale / explorer Amount.decimals — 2026-11-06).

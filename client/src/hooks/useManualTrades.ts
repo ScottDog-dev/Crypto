@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ManualTrade } from '@/lib/chartPrimitives/TradePrimitive';
 import { scanManualTrade, candlesApplyToTrade } from '@/lib/manualTradeScan';

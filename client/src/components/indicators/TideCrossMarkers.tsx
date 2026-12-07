@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { useEffect, useMemo } from 'react';
 import { createSeriesMarkers, type ISeriesApi, type SeriesMarker, type Time } from 'lightweight-charts';
 import type { TideZonePoint } from '@/lib/indicators/tideZone';

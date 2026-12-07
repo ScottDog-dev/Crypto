@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Prices are GBP. AI provider costs are billed in USD (api_usage_log.estimated_cost
  * is USD). Convert with a configurable rate: env USD_GBP_RATE (GBP per 1 USD).

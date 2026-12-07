@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import type { CheckoutLineInput, CheckoutResponse, ShopCatalogue } from '@shared/shop/types';
 import { mockProducts } from './mockCatalogue';
 import type { ShopTheme } from './themes';

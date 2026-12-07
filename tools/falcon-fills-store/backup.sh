@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 set -euo pipefail
 DB="${FALCON_FILLS_DB:-/var/lib/falcon-fills-store/fills.sqlite}"
 BACKUP_DIR="${FALCON_FILLS_BACKUP_DIR:-/var/lib/falcon-fills-store/backups}"

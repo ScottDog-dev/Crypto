@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Shared types for the merch shop front (/shop). Used by the client (three-wheel UI)
  * and by the Vercel function (api/shop.ts) that talks to the Shopify Storefront API.

@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { Link } from 'wouter';
 
 export function MarketingFooter() {
@@ -7,7 +7,7 @@ export function MarketingFooter() {
       className="border-t border-white/10 bg-[#0e0e0e] px-6 py-8 text-center text-sm text-zinc-500"
       data-testid="marketing-footer"
     >
-      <p>© 2026 BEARTEC LTD (17166952).</p>
+      <p>© 2026 Scott Thomas Reynolds.</p>
       <nav className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1" aria-label="Footer">
         <Link href="/privacy">
           <a className="hover:text-white">Privacy</a>

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { Info } from 'lucide-react';
 import { SCENARIO_DISCLAIMER_TEXT } from '@shared/scenarioFraming';
 import { cn } from '@/lib/utils';

@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { CheckCircle, Copy, AlertTriangle } from 'lucide-react';

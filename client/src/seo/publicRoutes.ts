@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Public routes from client/src/App.tsx (not behind CryptoAuthGate or InternalOnlyRoute).
  * Signed-in tool, chart, account and admin routes are intentionally absent: they are

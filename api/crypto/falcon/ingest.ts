@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Authenticated ingest from beartec-brain (server-to-server).
  * Authorization: Bearer $FALCON_BRAIN_INGEST_TOKEN

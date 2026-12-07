@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import type { ReactNode } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -38,7 +38,7 @@ export function LegalPageLayout({ title, icon, lastUpdated, children }: {
             ))}
           </div>
           <div className="text-center text-sm text-gray-500 mt-4">
-            © 2026 BEARTEC LTD (17166952). For educational and informational purposes only. Not financial advice.
+            © 2026 Scott Thomas Reynolds. For educational and informational purposes only. Not financial advice.
           </div>
         </div>
       </div>
@@ -79,4 +79,4 @@ export function TBC({ children }: { children: ReactNode }) {
 
 export const CONTACT_EMAIL = 'beartec@beartec.uk';
 export const COMPANY_DETAILS =
-  'BEARTEC LTD, a company registered in England and Wales (company number 17166952), registered office 33 Salt Works Lane, Weston, Stafford, England, ST18 0LW';
+  'Scott Thomas Reynolds, an individual based in the United Kingdom';
