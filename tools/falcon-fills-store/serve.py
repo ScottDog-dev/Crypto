@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 """Read-only market data HTTP API for the Falcon Cloud gateway.
 
 Listens on a Tailscale (or loopback) bind address only. Requires

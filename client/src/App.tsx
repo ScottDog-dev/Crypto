@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { Switch, Route } from 'wouter';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/queryClient';

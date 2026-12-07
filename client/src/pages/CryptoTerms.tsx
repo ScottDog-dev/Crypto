@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { FileText } from 'lucide-react';
 import { Link } from 'wouter';
 import { LegalPageLayout, Section, LegalTable, CONTACT_EMAIL, COMPANY_DETAILS } from '@/components/legal/LegalPageLayout';
@@ -15,7 +15,7 @@ export default function CryptoTerms() {
     />
     <LegalPageLayout title="Terms of Service" icon={<FileText className="w-8 h-8 text-[#00c4b4]" />} lastUpdated="4 November 2026">
       <Section title="1. About these terms">
-        <p>These terms are a contract between you and {COMPANY_DETAILS} ("BEARTEC", "we", "us"). They apply when you use BearTec Crypto at www.beartec.uk. Please read them, together with our <Link href="/privacy" className="text-[#00c4b4] hover:underline">Privacy Policy</Link>. Contact: {mail}.</p>
+        <p>These terms are a contract between you and {COMPANY_DETAILS} ("we", "us"). They apply when you use BearTec Crypto at www.beartec.uk. Please read them, together with our <Link href="/privacy" className="text-[#00c4b4] hover:underline">Privacy Policy</Link>. Contact: {mail}.</p>
       </Section>
 
       <Section title="2. Important: information, not advice">
@@ -35,15 +35,15 @@ export default function CryptoTerms() {
         <LegalTable
           head={['Plan', 'Price', 'AI tokens a month', 'Nominated AI tickers', 'Includes']}
           rows={[
-            ['Free', '£0', '0', '0', 'Charts, indicators, drawings and Elliott Wave tools'],
+            ['Free', '£0', '0', '0', 'Charts, indicators and drawings'],
             ['Core', '£15 a month', '80', '1', 'Free features plus AI analysis'],
             ['Pro', '£30 a month', '160', '3', 'Core plus push alerts'],
-            ['Elite', '£50 a month', '270', '5', 'Pro plus a larger Elliott AI allowance'],
+            ['Elite', '£50 a month', '270', '5', 'Pro plus a larger AI allowance'],
           ]}
         />
         <ul className="list-disc list-inside space-y-2">
           <li>One general reading or one deep dive uses 1 AI token. Tokens reset each billing month and do not roll over. They have no cash value and cannot be transferred.</li>
-          <li>Prices are in pounds sterling. BEARTEC is not registered for VAT, so no VAT is charged. If we register for VAT, we will tell you before any change to what you pay.</li>
+          <li>Prices are in pounds sterling. We are not registered for VAT, so no VAT is charged. If we register for VAT, we will tell you before any change to what you pay.</li>
           <li>We will show the plan, the price, the billing frequency and how to cancel before you pay.</li>
         </ul>
       </Section>
@@ -74,7 +74,7 @@ export default function CryptoTerms() {
       </Section>
 
       <Section title="9. Our content and yours">
-        <p>The software, design, analysis and content belong to BEARTEC or its licensors (charts use TradingView lightweight-charts under its licence). We give you a personal, non-transferable right to use them for your own information while you have an account. If you post feedback, you keep ownership, but you let us use it to run and improve the service.</p>
+        <p>The software, design, analysis and content belong to us or our licensors (charts use TradingView lightweight-charts under its licence). We give you a personal, non-transferable right to use them for your own information while you have an account. If you post feedback, you keep ownership, but you let us use it to run and improve the service.</p>
       </Section>
 
       <Section title="10. Changes and availability">

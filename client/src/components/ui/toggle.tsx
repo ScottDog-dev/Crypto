@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import * as React from "react"
 import * as TogglePrimitive from "@radix-ui/react-toggle"
 import { cva, type VariantProps } from "class-variance-authority"

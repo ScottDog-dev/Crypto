@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Build-time stand-in for @clerk/clerk-react. The prerender Vite config aliases the
  * real package to this file so public pages can render their signed-out shell

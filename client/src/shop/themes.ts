@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Shop front themes. Both themes drive the exact same three-wheel component; only
  * colours, logo, copy and the Shopify collection handle differ. To lift the Falcon

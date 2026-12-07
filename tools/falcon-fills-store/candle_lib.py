@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 """OHLCV helpers and honest seal-time classification.
 
 Aligned with Falcon-faucet-wallet #187 `honestSealTimes` (draft head 6c10e19):

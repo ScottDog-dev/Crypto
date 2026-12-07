@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { CandleData } from '@/types/chart.types';
 import { SqueezeMomentumValue } from '@/types/squeezeMomentum';
 

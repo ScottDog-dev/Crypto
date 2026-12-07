@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { readFileSync } from 'fs'
 import path from 'path'
 import { describe, expect, it } from 'vitest'

@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /** Colours shared by the Tide panel, HUD and the main-chart markers. */
 export const TIDE_IN_COLOR = '#22d3ee';
 export const TIDE_OUT_COLOR = '#f472b6';

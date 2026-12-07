@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { renderToString } from 'react-dom/server';
 import { HelmetProvider, type HelmetServerState } from 'react-helmet-async';
 import { Router } from 'wouter';

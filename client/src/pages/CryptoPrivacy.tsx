@@ -1,4 +1,4 @@
-// Copyright (c) 2026 BEARTEC LTD. All rights reserved.
+// Copyright (c) 2026 Scott Thomas Reynolds. All rights reserved.
 import { Shield } from 'lucide-react';
 import { LegalPageLayout, Section, LegalTable, TBC, CONTACT_EMAIL, COMPANY_DETAILS } from '@/components/legal/LegalPageLayout';
 import { Seo } from '@/components/marketing/Seo';
@@ -10,11 +10,11 @@ export default function CryptoPrivacy() {
     <>
     <Seo
       title="Privacy Policy — BearTec"
-      description="How BearTec collects, uses and shares personal data. BEARTEC LTD is the controller."
+      description="How BearTec collects, uses and shares personal data. Scott Thomas Reynolds is the controller."
     />
     <LegalPageLayout title="Privacy Policy" icon={<Shield className="w-8 h-8 text-[#00c4b4]" />} lastUpdated="4 November 2026">
       <Section title="1. Who we are">
-        <p>BearTec Crypto is run by {COMPANY_DETAILS} ("BEARTEC", "we", "us"). We are the controller of the personal data described in this policy. Contact: {mail}. ICO registration number: <TBC>ICO registration number</TBC>. We have not appointed a data protection officer because the law does not require one for our activities; Scott Reynolds, director, is responsible for data protection.</p>
+        <p>BearTec Crypto is run by {COMPANY_DETAILS} ("we", "us"). We are the controller of the personal data described in this policy. Contact: {mail}. ICO registration number: <TBC>ICO registration number</TBC>. We have not appointed a data protection officer because the law does not require one for our activities; Scott Reynolds, director, is responsible for data protection.</p>
       </Section>
 
       <Section title="2. The data we collect">
@@ -66,7 +66,7 @@ export default function CryptoPrivacy() {
             ['Browser push services (for example Google, Mozilla, Apple)', 'Delivering push notifications to your browser', 'Various'],
           ]}
         />
-        <p>We may also share data with professional advisers, or where the law requires it (for example HMRC, the police or a court order). If BEARTEC is sold or reorganised, data may pass to the new owner under this policy.</p>
+        <p>We may also share data with professional advisers, or where the law requires it (for example HMRC, the police or a court order). If BearTec Crypto is sold or reorganised, data may pass to the new owner under this policy.</p>
       </Section>
 
       <Section title="6. International transfers">

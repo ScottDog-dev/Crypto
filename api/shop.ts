@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Merch shop front backend.
  *   GET  /api/shop?collection=beartec  → ShopCatalogue (or { source: 'mock' } when Shopify isn't configured)

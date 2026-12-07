@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * MOCK DATA — used only when the Shopify Storefront API isn't configured (no
  * SHOPIFY_STORE_DOMAIN / SHOPIFY_STOREFRONT_TOKEN) or is unreachable, so preview

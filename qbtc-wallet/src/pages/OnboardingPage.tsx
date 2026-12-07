@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { useState, useEffect } from 'react';
 import { generateMnemonic, mnemonicToSeed } from 'bip39';
 import { CheckCircle, Copy, AlertTriangle, Wallet, Download } from 'lucide-react';

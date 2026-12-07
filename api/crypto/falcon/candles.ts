@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { readCandles } from '../../_lib/falconCandleStore.js';
 import { normalizeFalconSymbol } from '../../_lib/falconMarkets.js';

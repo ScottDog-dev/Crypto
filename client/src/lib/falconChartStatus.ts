@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 // Pure helpers for Falcon (testnet 2300, quote FPL) chart metadata + customer copy.
 // Times on Falcon bars are observer arrival times, never verified UTC.
 

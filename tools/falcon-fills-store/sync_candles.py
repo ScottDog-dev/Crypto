@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 """Store explorer tip times and publish estimated observer-arrival candles.
 
 Wallet #187 honestSealTimes (not the older "canonical sealed_at" reading):

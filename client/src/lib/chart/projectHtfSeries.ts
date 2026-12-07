@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
  * Project an EMA computed on another timeframe onto the chart's own candle
  * timestamps. For each chart candle we take the EMA of the last source bar that

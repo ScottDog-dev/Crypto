@@ -1,4 +1,4 @@
-// Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+// Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import { calculateTideZone, type TideZoneCandle, type TideZonePoint } from '@/lib/indicators/tideZone';
 import { resolveTideTimeframe, type TideTimeframe } from '@/lib/indicators/tideSignals';
 

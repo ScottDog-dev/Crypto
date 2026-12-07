@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2025-2026 BEARTEC (Scott Reynolds). All rights reserved.
+# Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 """Falcon Cloud fills collector → local SQLite (WAL).
 
 Server-only. Reads FALCON_CLOUD_API_KEY from the environment (systemd EnvironmentFile).
