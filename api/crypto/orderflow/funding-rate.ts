@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { fundingHistoryValue, toCoinalyzeInterval } from '../../_lib/coinalyzeOrderflow.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -14,6 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const symbol = (req.query.symbol as string)?.toUpperCase() || 'BTCUSDT';
+    const interval = toCoinalyzeInterval(req.query.interval);
     const coinalyzeSymbol = `${symbol}_PERP.A`;
 
     const coinalyzeApiKey = process.env.COINALYZE_API_KEY;
@@ -27,9 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         const to = Math.floor(Date.now() / 1000);
         const from = to - (7 * 24 * 60 * 60);
-        const historyUrl = `https://api.coinalyze.net/v1/funding-rate-history?symbols=${coinalyzeSymbol}&interval=4hour&from=${from}&to=${to}`;
+        const historyUrl = `https://api.coinalyze.net/v1/funding-rate-history?symbols=${coinalyzeSymbol}&interval=${interval}&from=${from}&to=${to}`;
 
-        console.log(`📊 Fetching Coinalyze Funding Rate: ${coinalyzeSymbol}`);
+        console.log(`📊 Fetching Coinalyze Funding Rate: ${coinalyzeSymbol}, interval: ${interval}`);
 
         const response = await fetch(historyUrl, {
           headers: { 'Accept': 'application/json', 'api_key': coinalyzeApiKey }
@@ -68,7 +70,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (cgData.code === '0' && cgData.data?.length > 0) {
             historyData = cgData.data.map((item: any) => ({
               t: (item.time || item.t) / 1000,
-              v: parseFloat(item.fundingRate || item.rate || item.fr) || 0
+              fundingRate: item.fundingRate ?? item.rate ?? item.fr
             }));
             dataSource = 'coinglass-funding';
             console.log(`✅ CoinGlass Funding fallback: ${historyData.length} points`);
@@ -96,7 +98,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     
     const newHistory = historyData.slice(-10).map((point: any) => ({
       timestamp: (point.t || point.time || point.timestamp) * 1000,
-      value: [point.v, point.value, point.fundingRate].find((v) => v !== undefined) ?? 0
+      value: fundingHistoryValue(point)
     }));
     
     const currentRate = newHistory.length > 0 ? newHistory[newHistory.length - 1].value : 0;

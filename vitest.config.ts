@@ -52,6 +52,7 @@ export default defineConfig({
         'api/_lib/falconCloudClient.ts',
         'api/_lib/falconMarkets.ts',
         'api/_lib/falconTimeQuality.ts',
+        'api/_lib/coinalyzeOrderflow.ts',
         'client/src/lib/watchlistHints.ts',
       ],
       // Exclude patterns

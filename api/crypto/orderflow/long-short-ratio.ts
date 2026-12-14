@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { toCoinalyzeInterval } from '../../_lib/coinalyzeOrderflow.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -14,6 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     const symbol = (req.query.symbol as string)?.toUpperCase() || 'BTCUSDT';
+    const interval = toCoinalyzeInterval(req.query.interval);
     const coinalyzeSymbol = `${symbol}_PERP.A`;
 
     const coinalyzeApiKey = process.env.COINALYZE_API_KEY;
@@ -27,9 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         const to = Math.floor(Date.now() / 1000);
         const from = to - (7 * 24 * 60 * 60);
-        const historyUrl = `https://api.coinalyze.net/v1/long-short-ratio-history?symbols=${coinalyzeSymbol}&interval=4hour&from=${from}&to=${to}`;
+        const historyUrl = `https://api.coinalyze.net/v1/long-short-ratio-history?symbols=${coinalyzeSymbol}&interval=${interval}&from=${from}&to=${to}`;
 
-        console.log(`📊 Fetching Coinalyze Long/Short Ratio: ${coinalyzeSymbol}`);
+        console.log(`📊 Fetching Coinalyze Long/Short Ratio: ${coinalyzeSymbol}, interval: ${interval}`);
 
         const response = await fetch(historyUrl, {
           headers: { 'Accept': 'application/json', 'api_key': coinalyzeApiKey }
