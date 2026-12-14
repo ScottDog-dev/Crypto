@@ -21,6 +21,7 @@ import axios from 'axios';
 import { storage } from "./storage";
 import { withScenarioFraming, withScenarioFramingMessages } from '@shared/scenarioFraming';
 import { logAiOutput } from "../api/_lib/aiOutputLog";
+import { fundingHistoryValue, toCoinalyzeInterval } from "../api/_lib/coinalyzeOrderflow";
 import { userWatchlists } from "@shared/schema";
 import {
   CRYPTO_AI_HIGHER_TIMEFRAMES,
@@ -2180,7 +2181,7 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
   app.get("/api/crypto/orderflow/open-interest", async (req, res) => {
     try {
       const symbol = (req.query.symbol as string)?.toUpperCase() || 'BTCUSDT';
-      const interval = (req.query.interval as string) || '1h';
+      const interval = toCoinalyzeInterval(req.query.interval);
 
       const coinalyzeSymbol = `${symbol}_PERP.A`;
       const cacheKey = `${symbol}-${interval}`;
@@ -2205,9 +2206,9 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
         try {
           const to = Math.floor(Date.now() / 1000);
           const from = to - (7 * 24 * 60 * 60); // Last 7 days
-          const historyUrl = `https://api.coinalyze.net/v1/open-interest-history?symbols=${coinalyzeSymbol}&interval=4hour&from=${from}&to=${to}`;
+          const historyUrl = `https://api.coinalyze.net/v1/open-interest-history?symbols=${coinalyzeSymbol}&interval=${interval}&from=${from}&to=${to}`;
 
-          console.log(`📊 Fetching Coinalyze Open Interest History: ${coinalyzeSymbol}`);
+          console.log(`📊 Fetching Coinalyze Open Interest History: ${coinalyzeSymbol}, interval: ${interval}`);
 
           const response = await fetch(historyUrl, {
             headers: {
@@ -2325,9 +2326,10 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
   app.get("/api/crypto/orderflow/funding-rate", async (req, res) => {
     try {
       const symbol = (req.query.symbol as string)?.toUpperCase() || 'BTCUSDT';
+      const interval = toCoinalyzeInterval(req.query.interval);
 
       const coinalyzeSymbol = `${symbol}_PERP.A`;
-      const cacheKey = symbol;
+      const cacheKey = `${symbol}-${interval}`;
       const cached = fundingCache.get(cacheKey);
 
       if (cached && (Date.now() - cached.timestamp) < FUNDING_CACHE_TTL) {
@@ -2349,9 +2351,9 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
         try {
           const to = Math.floor(Date.now() / 1000);
           const from = to - (7 * 24 * 60 * 60); // Last 7 days
-          const historyUrl = `https://api.coinalyze.net/v1/funding-rate-history?symbols=${coinalyzeSymbol}&interval=4hour&from=${from}&to=${to}`;
+          const historyUrl = `https://api.coinalyze.net/v1/funding-rate-history?symbols=${coinalyzeSymbol}&interval=${interval}&from=${from}&to=${to}`;
 
-          console.log(`📊 Fetching Coinalyze Funding Rate History: ${coinalyzeSymbol}`);
+          console.log(`📊 Fetching Coinalyze Funding Rate History: ${coinalyzeSymbol}, interval: ${interval}`);
 
           const response = await fetch(historyUrl, {
             headers: {
@@ -2448,7 +2450,7 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
       // Convert history to normalized format {timestamp, value}
       const newHistory = historyData.slice(-FUNDING_HISTORY_SIZE).map((point: any) => ({
         timestamp: (point.t || point.time || point.timestamp) * 1000, // Convert to ms
-        value: point.c || point.v || point.fr || point.fundingRate || point.value || 0
+        value: fundingHistoryValue(point)
       }));
       
       // Get current value (last point in history)
@@ -2570,7 +2572,7 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
   app.get("/api/crypto/orderflow/long-short-ratio", async (req, res) => {
     try {
       const symbol = (req.query.symbol as string)?.toUpperCase() || 'BTCUSDT';
-      const interval = (req.query.interval as string) || '4h';
+      const interval = toCoinalyzeInterval(req.query.interval);
 
       const coinalyzeSymbol = `${symbol}_PERP.A`;
       const cacheKey = `${symbol}-${interval}`;
@@ -2593,13 +2595,12 @@ const requireCryptoAuth: RequestHandler = async (req: Request, res: Response, ne
       // Try Coinalyze first
       if (coinalyzeApiKey) {
         try {
-          const coinalyzeInterval = interval === '15m' ? '15min' : interval === '1h' ? '1hour' : interval === '4h' ? '4hour' : interval;
           const to = Math.floor(Date.now() / 1000);
           const from = to - (7 * 24 * 60 * 60); // Last 7 days
 
-          const url = `https://api.coinalyze.net/v1/long-short-ratio-history?symbols=${coinalyzeSymbol}&interval=${coinalyzeInterval}&from=${from}&to=${to}`;
+          const url = `https://api.coinalyze.net/v1/long-short-ratio-history?symbols=${coinalyzeSymbol}&interval=${interval}&from=${from}&to=${to}`;
 
-          console.log(`📊 Fetching Coinalyze Long/Short Ratio: ${coinalyzeSymbol}, interval: ${coinalyzeInterval}`);
+          console.log(`📊 Fetching Coinalyze Long/Short Ratio: ${coinalyzeSymbol}, interval: ${interval}`);
 
           const response = await fetch(url, {
             headers: {
