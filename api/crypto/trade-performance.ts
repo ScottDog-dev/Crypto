@@ -17,7 +17,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!trackerUrl) {
     return res.status(503).json({
       error: 'TRACKER_URL not configured',
-      hint: 'Point TRACKER_URL at the spare-server trade tracker (e.g. http://5.78.142.246:3101)',
+      hint: 'Point TRACKER_URL at the trade tracker (e.g. https://signet.falcon-fpl.com/tracker)',
     });
   }
 

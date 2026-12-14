@@ -1,15 +1,19 @@
 // Copyright (c) 2025-2026 Scott Thomas Reynolds. All rights reserved.
 /**
- * Once-daily pre-London desk: deep-dive per symbol and post text embeds to Discord.
+ * Once-daily pre-London desk: one Grok deep-dive per symbol, then text embeds to Discord.
  * Prefer isolated crons (not one multi-symbol request):
  *   /api/cron/discord-desk-btc  → 05:45 UTC → BTC only → #btc-auto-analysis
  *   /api/cron/discord-desk-xrp  → 05:50 UTC → XRP only → #xrp-auto-analysis
+ *
+ * Trade ideas come only from Grok 4.7 at full reasoning. There is no cheaper fallback.
+ * If that call fails, the desk posts a short unavailable note and no scenarios.
  *
  * Env:
  *   DISCORD_WEBHOOK_URL_BTC / DISCORD_WEBHOOK_URL_XRP — dedicated channels
  *   DISCORD_WEBHOOK_URL — optional fallback
  *   Query ?symbol=BTCUSDT|XRPUSDT forces a single-symbol run
  *   CRON_SECRET / XAI_API_KEY / TRACKER_URL / TRACKER_API_KEY
+ *   TRACKER_URL example: https://signet.falcon-fpl.com/tracker
  *   DISCORD_AI_HIGHER_TF / LOWER_TF / MODE / HORIZON / MIN_RR / MIN_CONFLUENCE
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
@@ -17,17 +21,16 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getPool } from '../_lib/db.js';
 import { logAiOutput } from '../_lib/aiOutputLog.js';
 import { TECHNICAL_SCENARIO_DISCLAIMER } from '../_lib/scenarioDisclaimer.js';
-import {
-  encodeCryptoAiPairInterval,
-  getCryptoAiTradeHorizon,
-  getSessionDisplayName,
-  type CryptoAiSessionLabel,
-} from '../_lib/cryptoAiConfig.js';
 import { getAiTraderMode } from '../_lib/aiTraderModes.js';
-import { postDiscordWebhook, tradeEmbeds, type DiscordEmbed } from '../_lib/discordWebhook.js';
+import { getCryptoAiTradeHorizon, encodeCryptoAiPairInterval } from '../_lib/cryptoAiConfig.js';
+import { postDiscordWebhook, postDiscordWebhookChunks, type DiscordEmbed } from '../_lib/discordWebhook.js';
+import { assembleDeskEmbeds, buildDeskContent, deskUnavailableContent } from '../_lib/deskSnapshot.js';
+import { averageTrueRange } from '../_lib/deskStructureSetups.js';
+import { fetchTracker, trackerDegradeNote } from '../_lib/deskTracker.js';
 import {
+  DeskAnalysisUnavailableError,
+  fetchDeskTimeframes,
   normalizeBinanceSpotSymbol,
-  runGeneralPairRefresh,
   runSystemDeepDive,
 } from '../crypto/order-flow-alerts-multi-tf.js';
 
@@ -35,9 +38,6 @@ export const config = {
   maxDuration: 300,
   memory: 1024,
 };
-
-/** Session order for a trading day: Asia → London → New York */
-const SESSION_ORDER: CryptoAiSessionLabel[] = ['asia', 'london', 'new_york'];
 
 function sectionOf(insights: any, tf: string): { summary?: string; bias?: string; keyLevels?: string[] } | null {
   if (!insights || typeof insights !== 'object') return null;
@@ -61,123 +61,6 @@ function collectLevels(insights: any, frames: string[]): string[] {
   }
   return levels.slice(0, 6);
 }
-
-function normaliseSnapshots(raw: unknown): any[] {
-  return Array.isArray(raw) ? raw.filter(Boolean) : [];
-}
-
-function insightsHasContent(insights: any): boolean {
-  if (!insights || typeof insights !== 'object') return false;
-  if (overallOf(insights)) return true;
-  for (const [key, value] of Object.entries(insights)) {
-    if (key === 'overallSummary') continue;
-    if (value && typeof value === 'object') {
-      const s = value as { summary?: string; bias?: string; keyLevels?: string[] };
-      if (s.summary || s.bias || (Array.isArray(s.keyLevels) && s.keyLevels.length)) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Cache is keyed by exact (symbol, interval, mode).
- * App session board often uses BTCUSDT + 1d_15m while Discord env may be BTCUSD + 1d_1h —
- * so we probe aliases and nearby pairs before giving up.
- */
-function symbolLookupCandidates(primary: string): string[] {
-  const base = normalizeBinanceSpotSymbol(primary);
-  const set = new Set<string>([base, primary.toUpperCase()]);
-  if (base.endsWith('USDT')) {
-    set.add(base.replace(/USDT$/, 'USD'));
-    set.add(base.replace(/USDT$/, ''));
-  }
-  if (base === 'BTCUSDT') {
-    set.add('BTCUSD');
-    set.add('BTC');
-    set.add('XBTUSDT');
-  }
-  return Array.from(set).filter(Boolean);
-}
-
-function pairLookupCandidates(higher: string, lower: string): string[] {
-  const primary = encodeCryptoAiPairInterval(higher as any, lower as any);
-  const extras = ['1d_1h', '1d_15m', '1w_1h', '1w_15m'];
-  return Array.from(new Set([primary, ...extras]));
-}
-
-/** Before London open, previous completed session is Asia (then prior NY if useful). */
-function pickPreviousSessions(snapshots: any[]): any[] {
-  if (!snapshots.length) return [];
-  const bySession = new Map<string, any>();
-  for (const snap of snapshots) {
-    const key = String(snap?.session || '').toLowerCase();
-    if (!key) continue;
-    // snapshots are newest-first from rotateSnapshots
-    if (!bySession.has(key)) bySession.set(key, snap);
-  }
-  // Prefer Asia as the session that just finished before London
-  const preferred: CryptoAiSessionLabel[] = ['asia', 'new_york', 'london'];
-  const ordered: any[] = [];
-  for (const id of preferred) {
-    const snap = bySession.get(id);
-    if (snap && insightsHasContent(snap.multiTFInsights)) ordered.push(snap);
-  }
-  // Fall back to any snapshot with content (newest first), max 2
-  if (!ordered.length) {
-    return snapshots.filter((s) => insightsHasContent(s?.multiTFInsights)).slice(0, 2);
-  }
-  return ordered.slice(0, 2);
-}
-
-function formatSessionEmbed(
-  snap: any,
-  symbol: string,
-  higherTimeframe: string,
-  lowerTimeframe: string,
-): DiscordEmbed {
-  const sessionId = String(snap?.session || '').toLowerCase() as CryptoAiSessionLabel;
-  const label =
-    snap?.label
-    || (SESSION_ORDER.includes(sessionId) ? getSessionDisplayName(sessionId) : sessionId || 'Session');
-  const insights = snap?.multiTFInsights || null;
-  const overall = overallOf(insights) || 'No session summary stored.';
-  const higher = sectionOf(insights, higherTimeframe);
-  const lower = sectionOf(insights, lowerTimeframe);
-  const levels = collectLevels(insights, [lowerTimeframe, higherTimeframe]);
-  const when = snap?.generatedAt ? String(snap.generatedAt).replace('T', ' ').slice(0, 16) + ' UTC' : null;
-
-  const fields: DiscordEmbed['fields'] = [];
-  if (higher?.summary || higher?.bias) {
-    fields.push({
-      name: `${higherTimeframe.toUpperCase()} · ${higher?.bias || '—'}`,
-      value: (higher?.summary || '—').slice(0, 500),
-      inline: false,
-    });
-  }
-  if (lower?.summary || lower?.bias) {
-    fields.push({
-      name: `${lowerTimeframe.toUpperCase()} · ${lower?.bias || '—'}`,
-      value: (lower?.summary || '—').slice(0, 500),
-      inline: false,
-    });
-  }
-  if (levels.length) {
-    fields.push({
-      name: 'Key levels',
-      value: levels.map((l) => `• ${l}`).join('\n').slice(0, 800),
-      inline: false,
-    });
-  }
-
-  return {
-    title: `① Previous session · ${label}`,
-    description: overall.slice(0, 1500),
-    color: 0x38bdf8,
-    fields: fields.length ? fields : undefined,
-    footer: when ? { text: `Snapshot ${when}` } : { text: `${symbol} session board` },
-  };
-}
-
 
 function normaliseSymbolToken(s: string): string {
   const up = s.trim().toUpperCase();
@@ -210,7 +93,6 @@ function resolveDeskSymbols(force?: string | string[] | null): string[] {
       ),
     );
   }
-  // Legacy single-symbol env
   const rawSymbol = (process.env.DISCORD_BTC_SYMBOL || 'BTCUSDT').trim().toUpperCase();
   const looksLikeTimeframe =
     /^\d+[MHDW]$/i.test(rawSymbol) ||
@@ -223,7 +105,7 @@ function resolveDeskSymbols(force?: string | string[] | null): string[] {
 
 /** Per-symbol webhook override, else shared DISCORD_WEBHOOK_URL. */
 function resolveWebhookForSymbol(symbol: string, fallback: string): string {
-  const base = symbol.replace(/USDT$/i, '').toUpperCase(); // BTC, XRP
+  const base = symbol.replace(/USDT$/i, '').toUpperCase();
   const candidates = [
     process.env[`DISCORD_WEBHOOK_URL_${symbol}`],
     process.env[`DISCORD_WEBHOOK_URL_${base}`],
@@ -235,6 +117,15 @@ function resolveWebhookForSymbol(symbol: string, fallback: string): string {
   return fallback;
 }
 
+function trackerHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (process.env.TRACKER_API_KEY) headers['X-Tracker-Key'] = process.env.TRACKER_API_KEY;
+  return headers;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   const authHeader = req.headers.authorization;
   const expectedCronAuth = process.env.CRON_SECRET
@@ -244,7 +135,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  // Prefer dedicated BTC/XRP webhooks; shared DISCORD_WEBHOOK_URL is optional fallback only
   const defaultWebhookUrl =
     process.env.DISCORD_WEBHOOK_URL ||
     process.env.DISCORD_WEBHOOK_URL_BTC ||
@@ -270,7 +160,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const minRiskReward = Number(process.env.DISCORD_MIN_RR ?? 1.5);
   const minConfluence = Number(process.env.DISCORD_MIN_CONFLUENCE ?? 3);
 
-  // Single-symbol crons set ?symbol=BTCUSDT / XRPUSDT so each request is isolated
   const forceQ = req.query?.symbol ?? req.query?.symbols ?? null;
   const force =
     typeof forceQ === 'string'
@@ -289,504 +178,348 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const webhookUrl = resolveWebhookForSymbol(symbol, defaultWebhookUrl || '');
     if (!webhookUrl) {
       console.error(`No webhook for ${symbol} — set DISCORD_WEBHOOK_URL_${symbol.replace(/USDT$/i, '')}`);
-      results.push({
-        success: false,
-        symbol,
-        error: `No Discord webhook for ${symbol}`,
-      });
+      results.push({ success: false, symbol, error: `No Discord webhook for ${symbol}` });
       continue;
     }
     console.log(
       `📡 Desk run ${symbol} → webhook ${webhookUrl === defaultWebhookUrl ? 'fallback/shared' : 'dedicated channel'}`,
     );
 
-  try {
-    // Prefer cached general analysis + session snapshots (from Asia/London/NY cron)
-    let generalInsights: any = null;
-    let sessionSnapshots: any[] = [];
-    const pool = getPool();
-    const pairInterval = encodeCryptoAiPairInterval(higherTimeframe as any, lowerTimeframe as any);
-
-    const loadGeneralCache = async () => {
-      const cached = await pool.query(
-        `SELECT ai_narration, snapshots
-         FROM crypto_scan_cache
-         WHERE symbol = $1 AND interval = $2 AND mode = 'general'
-         LIMIT 1`,
-        [symbol, pairInterval],
-      );
-      const row = cached.rows[0];
-      if (row?.ai_narration) {
-        const narration = typeof row.ai_narration === 'string'
-          ? JSON.parse(row.ai_narration)
-          : row.ai_narration;
-        generalInsights = narration?.multiTFInsights || null;
-      }
-      sessionSnapshots = normaliseSnapshots(row?.snapshots);
-    };
-
     try {
-      await loadGeneralCache();
-    } catch (cacheErr: any) {
-      console.warn('General cache lookup skipped:', cacheErr?.message);
-    }
-
-    // If session board / cross-TF empty, warm it once (same path as session cron)
-    if (!generalInsights || !sessionSnapshots.length) {
+      const pool = getPool();
+      const pairInterval = encodeCryptoAiPairInterval(higherTimeframe as any, lowerTimeframe as any);
+      let generalInsights: any = null;
       try {
-        console.log(`Warming general multi-TF cache for ${symbol} ${pairInterval}…`);
-        const generated = await runGeneralPairRefresh(pool, apiKey, symbol, higherTimeframe, lowerTimeframe);
-        generalInsights = generated.multiTFInsights || generalInsights;
-        sessionSnapshots = normaliseSnapshots(generated.snapshots);
-      } catch (warmErr: any) {
-        console.warn('General cache warm failed:', warmErr?.message);
-        try {
-          await loadGeneralCache();
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    // Snapshot open book from tracker so the model can keep|cancel prior ideas
-    const trackerUrl = (process.env.TRACKER_URL || '').replace(/\/+$/, '');
-    const trackerHeaders: Record<string, string> = {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    };
-    if (process.env.TRACKER_API_KEY) {
-      trackerHeaders['X-Tracker-Key'] = process.env.TRACKER_API_KEY;
-    }
-
-    let openTrades: any[] = [];
-    if (trackerUrl) {
-      try {
-        const bookRes = await fetch(
-          `${trackerUrl}/api/trades?active=1&symbol=${encodeURIComponent(symbol)}&limit=50`,
-          { headers: trackerHeaders, signal: AbortSignal.timeout(10_000) },
+        const cached = await pool.query(
+          `SELECT ai_narration
+           FROM crypto_scan_cache
+           WHERE symbol = $1 AND interval = $2 AND mode = 'general'
+           LIMIT 1`,
+          [symbol, pairInterval],
         );
-        if (bookRes.ok) {
-          const bookJson: any = await bookRes.json();
-          openTrades = Array.isArray(bookJson.trades) ? bookJson.trades : [];
-          console.log(`📒 Open book for ${symbol}: ${openTrades.length} active setup(s)`);
-        } else {
-          console.warn('Open book fetch failed:', bookRes.status, await bookRes.text());
+        const row = cached.rows[0];
+        if (row?.ai_narration) {
+          const narration = typeof row.ai_narration === 'string'
+            ? JSON.parse(row.ai_narration)
+            : row.ai_narration;
+          generalInsights = narration?.multiTFInsights || null;
         }
-      } catch (bookErr: any) {
-        console.warn('Open book fetch error:', bookErr?.message || bookErr);
+      } catch (cacheErr: any) {
+        console.warn('General cache lookup skipped:', cacheErr?.message);
       }
-    }
 
-    const deep = await runSystemDeepDive({
-      apiKey,
-      symbol,
-      higherTimeframe,
-      lowerTimeframe,
-      mode,
-      tradeHorizon,
-      minRiskReward,
-      minConfluence,
-      softGates: false,
-      openTrades,
-    });
+      const fetchedAt = new Date().toISOString();
+      const barsByTimeframe = await fetchDeskTimeframes(
+        symbol,
+        [higherTimeframe, lowerTimeframe, '1h'],
+        ['1w', '1M'],
+      );
+      const spot = Number(barsByTimeframe[lowerTimeframe]?.at(-1)?.close);
+      if (!(spot > 0)) throw new Error(`No spot price in the shared snapshot for ${symbol}`);
+      const atr1h = averageTrueRange(barsByTimeframe['1h']?.length ? barsByTimeframe['1h'] : barsByTimeframe[lowerTimeframe]);
 
-    // Apply cancel reviews before registering new setups
-    let trackerReview: {
-      cancelled: number;
-      kept: number;
-      reviews: any[];
-      error?: string;
-    } = { cancelled: 0, kept: 0, reviews: deep.openTradeReviews || [] };
+      const trackerUrl = (process.env.TRACKER_URL || '').replace(/\/+$/, '');
+      const headers = trackerHeaders();
+      const trackerFailures: Array<'book' | 'cancel' | 'register'> = [];
+      let openTrades: any[] = [];
+      if (trackerUrl) {
+        const book = await fetchTracker(
+          `${trackerUrl}/api/trades?active=1&symbol=${encodeURIComponent(symbol)}&limit=50`,
+          { headers },
+        );
+        if (book.ok) {
+          try {
+            const bookJson = JSON.parse(book.body);
+            openTrades = Array.isArray(bookJson.trades) ? bookJson.trades : [];
+            console.log(`📒 Open book for ${symbol}: ${openTrades.length} active setup(s)`);
+          } catch {
+            trackerFailures.push('book');
+            console.warn('Open book fetch error: invalid JSON');
+          }
+        } else {
+          trackerFailures.push('book');
+          console.warn('Open book fetch error:', book.error || book.status);
+        }
+      }
 
-    if (trackerUrl && Array.isArray(deep.openTradeReviews) && deep.openTradeReviews.length) {
-      const toCancel = deep.openTradeReviews.filter((r: any) => r.action === 'cancel');
-      trackerReview.kept = deep.openTradeReviews.filter((r: any) => r.action === 'keep').length;
-      if (toCancel.length) {
-        try {
-          const cancelRes = await fetch(`${trackerUrl}/api/trades/cancel`, {
+      let deep: Awaited<ReturnType<typeof runSystemDeepDive>>;
+      try {
+        deep = await runSystemDeepDive({
+          apiKey,
+          symbol,
+          higherTimeframe,
+          lowerTimeframe,
+          mode,
+          tradeHorizon,
+          minRiskReward,
+          minConfluence,
+          openTrades,
+          barsByTimeframe,
+          lockedSpot: spot,
+        });
+      } catch (modelErr: any) {
+        if (modelErr instanceof DeskAnalysisUnavailableError || modelErr?.name === 'DeskAnalysisUnavailableError') {
+          console.error(`Desk analysis unavailable for ${symbol}:`, modelErr.detail || modelErr.message);
+          const note = await postDiscordWebhook({
+            webhookUrl,
+            content: deskUnavailableContent(symbol),
+          });
+          results.push({
+            success: note.ok,
+            symbol,
+            analysisUnavailable: true,
+            tradeCount: 0,
+            error: note.ok ? undefined : 'Could not post analysis-unavailable note',
+          });
+          continue;
+        }
+        throw modelErr;
+      }
+
+      let trackerReview: { cancelled: number; kept: number; reviews: any[]; error?: string } = {
+        cancelled: 0,
+        kept: 0,
+        reviews: deep.openTradeReviews || [],
+      };
+      if (trackerUrl && Array.isArray(deep.openTradeReviews) && deep.openTradeReviews.length) {
+        const toCancel = deep.openTradeReviews.filter((review: any) => review.action === 'cancel');
+        trackerReview.kept = deep.openTradeReviews.filter((review: any) => review.action === 'keep').length;
+        if (toCancel.length) {
+          const cancel = await fetchTracker(`${trackerUrl}/api/trades/cancel`, {
             method: 'POST',
-            headers: trackerHeaders,
+            headers,
             body: JSON.stringify({
-              ids: toCancel.map((r: any) => r.id),
+              ids: toCancel.map((review: any) => review.id),
               reason: toCancel
-                .map((r: any) => `${String(r.id).slice(0, 8)}: ${r.reason || 'desk cancel'}`)
+                .map((review: any) => `${String(review.id).slice(0, 8)}: ${review.reason || 'desk cancel'}`)
                 .join(' | ')
                 .slice(0, 500),
             }),
-            signal: AbortSignal.timeout(15_000),
           });
-          const cancelText = await cancelRes.text();
-          if (!cancelRes.ok) {
-            console.error('Cancel open trades failed:', cancelRes.status, cancelText.slice(0, 300));
-            trackerReview.error = `${cancelRes.status} ${cancelText.slice(0, 200)}`;
+          if (!cancel.ok) {
+            trackerFailures.push('cancel');
+            trackerReview.error = cancel.error || `HTTP ${cancel.status}`;
+            console.error('Cancel open trades failed:', trackerReview.error);
           } else {
             let parsed: any = {};
-            try {
-              parsed = JSON.parse(cancelText);
-            } catch {
-              /* ignore */
-            }
+            try { parsed = JSON.parse(cancel.body); } catch { /* ignore */ }
             trackerReview.cancelled = parsed.cancelled ?? toCancel.length;
             console.log(`🗑️ Cancelled ${trackerReview.cancelled} stale setup(s) from open book`);
           }
-        } catch (cancelErr: any) {
-          console.error('Cancel open trades error:', cancelErr?.message || cancelErr);
-          trackerReview.error = cancelErr?.message || 'cancel failed';
         }
       }
-    }
 
-    const modeMeta = getAiTraderMode(deep.modeId);
-    const horizonMeta = getCryptoAiTradeHorizon(deep.tradeHorizon);
-    const deepInsights = deep.multiTFInsights;
-    const htf = deep.higherTimeframe;
-    const ltf = deep.lowerTimeframe;
+      const modeMeta = getAiTraderMode(deep.modeId);
+      const horizonMeta = getCryptoAiTradeHorizon(deep.tradeHorizon);
+      const htf = deep.higherTimeframe;
+      const ltf = deep.lowerTimeframe;
+      const deepInsights = deep.multiTFInsights;
+      const tradeableTrades = (deep.bestTrades || []).filter((trade: any) => trade.tradeable !== false);
+      const trackerNote = trackerDegradeNote(trackerFailures.filter((item) => item !== 'register'));
+      const content = `${buildDeskContent({
+        symbol,
+        spot,
+        fetchedAt,
+        higherTimeframe: htf,
+        lowerTimeframe: ltf,
+        modeLabel: modeMeta.label,
+        horizonLabel: horizonMeta.label,
+        expectedHold: horizonMeta.expectedHold,
+        tradeableCount: tradeableTrades.length,
+        watchOnly: Boolean(deep.gatesRelaxed) && tradeableTrades.length === 0,
+        minRiskReward,
+        trackerNote,
+      })}\n${TECHNICAL_SCENARIO_DISCLAIMER}`;
 
-    // Build readable deep text even when overallSummary is missing (was showing "Deep-dive completed.")
-    const deepHigher = sectionOf(deepInsights, htf);
-    const deepLower = sectionOf(deepInsights, ltf);
-    const deepMacro = sectionOf(deepInsights, 'macro');
-    const watchLevels = collectLevels(deepInsights, [ltf, htf, 'macro']);
-    const nearbyMacro = [
-      ...(deep.macroLevels || []),
-      ...((deepMacro?.keyLevels || []).filter(Boolean)),
-    ].filter((level, i, arr) => arr.indexOf(level) === i).slice(0, 6);
-    const deepSummary =
-      overallOf(deepInsights)
-      || [deepHigher?.summary, deepLower?.summary].filter(Boolean).join('\n\n')
-      || (deep.bestTrades.length
-        ? `Deep-dive found ${deep.bestTrades.length} setup idea(s) for ${symbol}.`
-        : `Deep-dive finished for ${symbol}. No fully qualified setup — check structure on ${htf}/${ltf}.`);
-
-    // Cross-TF: prefer general cache; only show embed if we have real content
-    const genHigher = sectionOf(generalInsights, htf);
-    const genLower = sectionOf(generalInsights, ltf);
-    const crossSummary = overallOf(generalInsights);
-    const hasCrossContent = Boolean(
-      crossSummary
-      || genHigher?.summary
-      || genLower?.summary
-      || genHigher?.bias
-      || genLower?.bias,
-    );
-
-    // Previous session: only if snapshot has real analysis (never post empty "no cache" stubs)
-    const previousSessions = pickPreviousSessions(sessionSnapshots).filter((snap) => {
-      const insights = snap?.multiTFInsights;
-      return Boolean(overallOf(insights) || collectLevels(insights, [ltf, htf]).length);
-    });
-
-    const setupCount = deep.bestTrades.length;
-
-    const content =
-      `**${symbol} · Pre-London open** (${htf}/${ltf})\n` +
-      `Mode: **${modeMeta.label}** · Length: **${horizonMeta.label}** (~${horizonMeta.expectedHold})\n` +
-      (setupCount
-        ? `${setupCount} trade setup${setupCount === 1 ? '' : 's'} below${deep.gatesRelaxed ? ' (soft-gated — review carefully)' : ''}.`
-        : 'No priced setup this run — see deep-dive / zones below.') +
-      `\n\n⚠️ **Not financial advice.** Educational / informational only. Always review the chart and structure yourself before acting — make your own judgement.`;
-
-    // Core analysis first (what worked before session section was added), then optional context, then trades
-    const embeds: DiscordEmbed[] = [];
-
-    // ① Deep-dive — always the main analysis body
-    {
-      const fields: DiscordEmbed['fields'] = [];
-      if (deepHigher?.summary || deepHigher?.bias) {
-        fields.push({
-          name: `${htf.toUpperCase()} · ${deepHigher?.bias || '—'}`,
-          value: (deepHigher?.summary || '—').slice(0, 900),
-          inline: false,
-        });
+      let openBook: DiscordEmbed | null = null;
+      if (openTrades.length && Array.isArray(deep.openTradeReviews) && deep.openTradeReviews.length) {
+        const keepLines = deep.openTradeReviews
+          .filter((review: any) => review.action === 'keep')
+          .map((review: any) => {
+            const trade = openTrades.find((item) => String(item.id) === String(review.id));
+            return `• KEEP ${trade ? `${trade.direction} @ ${trade.entry}` : String(review.id).slice(0, 8)} — ${review.reason || 'still valid'}`;
+          });
+        const cancelLines = deep.openTradeReviews
+          .filter((review: any) => review.action === 'cancel')
+          .map((review: any) => {
+            const trade = openTrades.find((item) => String(item.id) === String(review.id));
+            return `• CANCEL ${trade ? `${trade.direction} @ ${trade.entry}` : String(review.id).slice(0, 8)} — ${review.reason || 'stale'}`;
+          });
+        openBook = {
+          title: '④ Open-book review (prior ideas)',
+          description: [
+            cancelLines.length ? cancelLines.join('\n') : '• No cancels',
+            keepLines.length ? keepLines.join('\n') : '• Nothing kept (empty book or all cancelled)',
+          ].join('\n'),
+          color: 0xf59e0b,
+          footer: { text: `Cancelled ${trackerReview.cancelled} · Kept ${trackerReview.kept}` },
+        };
       }
-      if (deepLower?.summary || deepLower?.bias) {
-        fields.push({
-          name: `${ltf.toUpperCase()} · ${deepLower?.bias || '—'}`,
-          value: (deepLower?.summary || '—').slice(0, 900),
-          inline: false,
-        });
-      }
-      if (deepMacro?.summary || nearbyMacro.length) {
-        fields.push({
-          name: `Weekly / monthly · ${deepMacro?.bias || 'only if nearby'}`,
-          value: [
-            deepMacro?.summary,
-            nearbyMacro.length ? nearbyMacro.map((l) => `• ${l}`).join('\n') : null,
-          ].filter(Boolean).join('\n').slice(0, 900) || 'None nearby.',
-          inline: false,
-        });
-      }
-      if (watchLevels.length) {
-        fields.push({
-          name: 'Key zones to watch',
-          value: watchLevels.map((l) => `• ${l}`).join('\n').slice(0, 1000),
-          inline: false,
-        });
-      }
-      embeds.push({
-        title: `① Deep-dive · ${symbol}`,
-        description: deepSummary.slice(0, 3500),
-        color: 0xa855f7,
-        fields: fields.length ? fields : undefined,
-        footer: { text: `${modeMeta.label} · ${horizonMeta.label} · ${TECHNICAL_SCENARIO_DISCLAIMER}` },
-        timestamp: new Date().toISOString(),
+
+      const embeds = assembleDeskEmbeds({
+        symbol,
+        spot,
+        fetchedAt,
+        atr1h,
+        higherTimeframe: htf,
+        lowerTimeframe: ltf,
+        higherBars: barsByTimeframe[htf] || [],
+        lowerBars: barsByTimeframe[ltf] || [],
+        sessionBars: barsByTimeframe['15m']?.length ? barsByTimeframe['15m'] : (barsByTimeframe['1h'] || barsByTimeframe[ltf] || []),
+        now: new Date(fetchedAt),
+        summary: overallOf(deepInsights),
+        higher: sectionOf(deepInsights, htf),
+        lower: sectionOf(deepInsights, ltf),
+        macro: sectionOf(deepInsights, 'macro'),
+        macroLevels: [
+          ...(deep.macroLevels || []),
+          ...((sectionOf(deepInsights, 'macro')?.keyLevels || []).filter(Boolean)),
+        ],
+        watchLevels: collectLevels(deepInsights, [ltf, htf, 'macro']),
+        modeLabel: modeMeta.label,
+        horizonLabel: horizonMeta.label,
+        trades: deep.bestTrades || [],
+        minRiskReward,
+        generalInsights,
+        openBook,
       });
-    }
 
-    // ② Trades
-    const tradeList = tradeEmbeds(symbol, deep.bestTrades).map((embed, i) => ({
-      ...embed,
-      title: `② ${embed.title || `Trade setup ${i + 1}`}`,
-    }));
-    if (tradeList.length) {
-      embeds.push(...tradeList);
-    } else {
-      embeds.push({
-        title: '② Trade setups',
-        description:
-          'No priced setup with valid entry / stop / TP this run. Use the deep-dive and key zones above; wait for structure.',
-        color: 0x64748b,
-      });
-    }
-
-    // ③ Cross-timeframe — only when general cache has real content (skip empty stubs)
-    if (hasCrossContent) {
-      const fields: DiscordEmbed['fields'] = [];
-      if (genHigher?.summary || genHigher?.bias) {
-        fields.push({
-          name: `${htf.toUpperCase()} · ${genHigher?.bias || '—'}`,
-          value: (genHigher?.summary || '—').slice(0, 600),
-          inline: false,
-        });
-      }
-      if (genLower?.summary || genLower?.bias) {
-        fields.push({
-          name: `${ltf.toUpperCase()} · ${genLower?.bias || '—'}`,
-          value: (genLower?.summary || '—').slice(0, 600),
-          inline: false,
-        });
-      }
-      embeds.push({
-        title: '③ Cross-timeframe (session board)',
-        description: (crossSummary || 'Multi-TF context from general scan.').slice(0, 2000),
-        color: 0xa78bfa,
-        fields: fields.length ? fields : undefined,
-        footer: { text: `General multi-TF · ${TECHNICAL_SCENARIO_DISCLAIMER}` },
-      });
-    }
-
-    // Open-book keep|cancel review (after new setups, before session extras)
-    if (openTrades.length && Array.isArray(deep.openTradeReviews) && deep.openTradeReviews.length) {
-      const keepLines = deep.openTradeReviews
-        .filter((r: any) => r.action === 'keep')
-        .map((r: any) => {
-          const t = openTrades.find((x) => String(x.id) === String(r.id));
-          return `• KEEP ${t ? `${t.direction} @ ${t.entry}` : r.id.slice(0, 8)} — ${r.reason || 'still valid'}`;
-        });
-      const cancelLines = deep.openTradeReviews
-        .filter((r: any) => r.action === 'cancel')
-        .map((r: any) => {
-          const t = openTrades.find((x) => String(x.id) === String(r.id));
-          return `• CANCEL ${t ? `${t.direction} @ ${t.entry}` : r.id.slice(0, 8)} — ${r.reason || 'stale'}`;
-        });
-      embeds.push({
-        title: '④ Open-book review (prior ideas)',
-        description: [
-          cancelLines.length ? cancelLines.join('\n') : '• No cancels',
-          keepLines.length ? keepLines.join('\n') : '• Nothing kept (empty book or all cancelled)',
-        ]
-          .join('\n')
-          .slice(0, 3500),
-        color: 0xf59e0b,
-        footer: {
-          text: `Cancelled ${trackerReview.cancelled} · Kept ${trackerReview.kept}`,
+      const discord = await postDiscordWebhookChunks({ webhookUrl, content, embeds });
+      void logAiOutput(pool, {
+        userId: null,
+        symbol,
+        timeframe: `${htf}/${ltf}`,
+        mode: modeMeta.id,
+        analysisType: 'discord-desk',
+        channel: 'discord',
+        output: {
+          content,
+          embeds,
+          multiTFInsights: deep.multiTFInsights ?? null,
+          bestTrades: deep.bestTrades ?? [],
+          discordChunks: discord.chunks,
         },
       });
-    }
 
-    // Previous session
-    for (const snap of previousSessions) {
-      const emb = formatSessionEmbed(snap, symbol, htf, ltf);
-      embeds.push({
-        ...emb,
-        title: (emb.title || 'Previous session').replace(/^①\s*/, '⑤ '),
-      });
-    }
-
-    // Disclaimer last
-    embeds.push({
-      title: 'Disclaimer',
-      description:
-        `${TECHNICAL_SCENARIO_DISCLAIMER} ` +
-        'Scenarios are AI-generated general technical analysis for education and discussion only; ' +
-        'review the chart and structure independently. BearTec is not responsible for trading losses.',
-      color: 0x64748b,
-    });
-
-    const discord = await postDiscordWebhook({
-      webhookUrl,
-      content,
-      embeds,
-    });
-
-    void logAiOutput(pool, {
-      userId: null,
-      symbol,
-      timeframe: `${htf}/${ltf}`,
-      mode: modeMeta.id,
-      analysisType: 'discord-desk',
-      channel: 'discord',
-      output: { content, embeds, multiTFInsights: deep.multiTFInsights ?? null, bestTrades: deep.bestTrades ?? [] },
-    });
-
-    // Auto-register priced setups with the always-on trade tracker (spare server).
-    // Env: TRACKER_URL (e.g. http://5.78.142.246:3101), TRACKER_API_KEY
-    let tracker: {
-      ok: boolean;
-      registered?: number;
-      cancelled?: number;
-      kept?: number;
-      error?: string;
-    } = {
-      ok: false,
-      cancelled: trackerReview.cancelled,
-      kept: trackerReview.kept,
-    };
-    if (trackerUrl && deep.bestTrades.length) {
-      try {
-        const payload = {
-          source: 'discord_desk',
-          userId: process.env.TRACKER_DESK_USER_ID || 'discord-desk',
-          trades: deep.bestTrades.map((t: any) => ({
-            symbol,
-            direction: String(t.direction || '').toUpperCase(),
-            grade: t.grade || 'B',
-            entry: t.entry,
-            stopLoss: t.stopLoss,
-            targets: t.targets,
-            entryConfirmType: t.entryConfirmType ?? t.entry_confirm_type ?? 'reclaim',
-            entryConfirmLevel: t.entryConfirmLevel ?? t.entry_confirm_level ?? t.entry ?? null,
-            entryConfirmRationale: t.entryConfirmRationale ?? t.entry_confirm_rationale ?? null,
-            stopLiftTrigger: t.stopLiftTrigger ?? t.stop_lift_trigger ?? null,
-            stopLiftTo: t.stopLiftTo ?? t.stop_lift_to ?? null,
-            stopLiftRationale: t.stopLiftRationale ?? t.stop_lift_rationale ?? null,
-            confluenceSignals: t.confluenceSignals || [],
-            reasoning: t.reasoning || t.triggerZone || null,
-            riskRewardRatio: t.riskRewardRatio,
-            meta: {
-              mode: deep.modeId,
-              tradeHorizon: deep.tradeHorizon,
-              higherTimeframe: deep.higherTimeframe,
-              lowerTimeframe: deep.lowerTimeframe,
-              from: 'discord-btc-pre-london',
-              // Informational only: tracker always starts trades as 'pending' and fills on price.
-              setupStatus: t.setupStatus ?? null,
-              stopLiftRationale: t.stopLiftRationale || null,
-            },
-          })),
-        };
-        const tr = await fetch(`${trackerUrl}/api/trades`, {
+      let tracker: { ok: boolean; registered?: number; cancelled?: number; kept?: number; error?: string } = {
+        ok: false,
+        cancelled: trackerReview.cancelled,
+        kept: trackerReview.kept,
+      };
+      if (trackerUrl && tradeableTrades.length && discord.anyOk) {
+        const registered = await fetchTracker(`${trackerUrl}/api/trades`, {
           method: 'POST',
-          headers: trackerHeaders,
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(15_000),
+          headers,
+          body: JSON.stringify({
+            source: 'discord_desk',
+            userId: process.env.TRACKER_DESK_USER_ID || 'discord-desk',
+            trades: tradeableTrades.map((trade: any) => ({
+              symbol,
+              direction: String(trade.direction || '').toUpperCase(),
+              grade: trade.grade || 'B',
+              entry: trade.entry,
+              stopLoss: trade.stopLoss,
+              targets: trade.targets,
+              entryConfirmType: trade.entryConfirmType ?? 'reclaim',
+              entryConfirmLevel: trade.entryConfirmLevel ?? trade.entry ?? null,
+              entryConfirmRationale: trade.entryConfirmRationale ?? null,
+              stopLiftTrigger: trade.stopLiftTrigger ?? null,
+              stopLiftTo: trade.stopLiftTo ?? null,
+              stopLiftRationale: trade.stopLiftRationale ?? null,
+              confluenceSignals: trade.confluenceSignals || [],
+              reasoning: trade.reasoning || trade.triggerZone || null,
+              riskRewardRatio: trade.riskRewardRatio,
+              meta: {
+                mode: deep.modeId,
+                tradeHorizon: deep.tradeHorizon,
+                higherTimeframe: deep.higherTimeframe,
+                lowerTimeframe: deep.lowerTimeframe,
+                from: 'discord-btc-pre-london',
+                setupStatus: trade.setupStatus ?? null,
+              },
+            })),
+          }),
         });
-        const bodyText = await tr.text();
-        if (!tr.ok) {
-          console.error('Trade tracker register failed:', tr.status, bodyText.slice(0, 300));
-          tracker = {
-            ...tracker,
-            ok: false,
-            error: `${tr.status} ${bodyText.slice(0, 200)}`,
-          };
+        if (!registered.ok) {
+          trackerFailures.push('register');
+          tracker = { ...tracker, ok: false, error: registered.error || `HTTP ${registered.status}` };
+          console.error('Trade tracker register error:', tracker.error);
+          const followUp = await postDiscordWebhookChunks({
+            webhookUrl,
+            content: trackerDegradeNote(['register']) || 'Trade tracker unreachable — new setups not registered.',
+          });
+          if (!followUp.anyOk) {
+            console.error('Discord chunk follow-up (tracker note) failed');
+          }
         } else {
           let parsed: any = {};
-          try {
-            parsed = JSON.parse(bodyText);
-          } catch {
-            /* ignore */
-          }
-          tracker = {
-            ...tracker,
-            ok: true,
-            registered: parsed.count ?? deep.bestTrades.length,
-          };
+          try { parsed = JSON.parse(registered.body); } catch { /* ignore */ }
+          tracker = { ...tracker, ok: true, registered: parsed.count ?? tradeableTrades.length };
           console.log(`📍 Registered ${tracker.registered} setup(s) with trade tracker`);
         }
-      } catch (trackErr: any) {
-        console.error('Trade tracker register error:', trackErr?.message || trackErr);
-        tracker = {
-          ...tracker,
-          ok: false,
-          error: trackErr?.message || 'tracker unreachable',
-        };
+      } else if (trackerUrl) {
+        tracker = { ...tracker, ok: !trackerFailures.includes('book') && !trackerFailures.includes('cancel'), registered: 0 };
       }
-    } else if (trackerUrl) {
-      tracker = { ...tracker, ok: true, registered: 0 };
-    }
+      if (trackerReview.error && !tracker.error) tracker.error = trackerReview.error;
 
-    if (trackerReview.error && !tracker.error) {
-      tracker.error = trackerReview.error;
-    }
+      if (!discord.anyOk) {
+        console.error(`${symbol} Discord webhook failed:`, discord.chunks.map((chunk) => `${chunk.label} ${chunk.status}`).join('; '));
+        results.push({
+          success: false,
+          symbol,
+          error: 'Discord webhook failed',
+          failedChunks: discord.chunks.filter((chunk) => !chunk.ok).map((chunk) => chunk.label),
+          analysisOk: true,
+          tradeCount: tradeableTrades.length,
+          tracker,
+        });
+        continue;
+      }
 
-    if (!discord.ok) {
-      console.error(`${symbol} Discord webhook failed:`, discord.status, discord.body);
+      results.push({
+        success: true,
+        symbol,
+        spot,
+        higherTimeframe: deep.higherTimeframe,
+        lowerTimeframe: deep.lowerTimeframe,
+        mode: deep.modeId,
+        tradeHorizon: deep.tradeHorizon,
+        tradeCount: tradeableTrades.length,
+        watchOnly: Boolean(deep.gatesRelaxed) && tradeableTrades.length === 0,
+        gatesRelaxed: deep.gatesRelaxed || false,
+        rawTradeCount: deep.rawTradeCount ?? 0,
+        estimatedCost: deep.estimatedCost,
+        tokens: deep.tokens,
+        discordPartial: !discord.ok,
+        discordChunks: discord.chunks.map((chunk) => ({ label: chunk.label, ok: chunk.ok, status: chunk.status })),
+        generalCache: Boolean(generalInsights),
+        openBook: openTrades.length,
+        trackerReview,
+        tracker,
+        trackerNote,
+      });
+    } catch (error: any) {
+      console.error(`Pre-London Discord desk failed for ${symbol}:`, error);
+      try {
+        if (webhookUrl) {
+          await postDiscordWebhook({
+            webhookUrl,
+            content: `⚠️ **${symbol} pre-London desk failed:** ${error?.message || 'unknown error'}`,
+          });
+        }
+      } catch {
+        // ignore
+      }
       results.push({
         success: false,
         symbol,
-        error: 'Discord webhook failed',
-        status: discord.status,
-        body: discord.body.slice(0, 500),
-        analysisOk: true,
-        tradeCount: setupCount,
-        tracker,
+        error: error?.message || 'Pre-London desk failed',
       });
-      continue;
     }
-
-    results.push({
-      success: true,
-      symbol,
-      higherTimeframe: deep.higherTimeframe,
-      lowerTimeframe: deep.lowerTimeframe,
-      mode: deep.modeId,
-      tradeHorizon: deep.tradeHorizon,
-      tradeCount: setupCount,
-      gatesRelaxed: deep.gatesRelaxed || false,
-      rawTradeCount: deep.rawTradeCount ?? 0,
-      estimatedCost: deep.estimatedCost,
-      tokens: deep.tokens,
-      discordStatus: discord.status,
-      generalCache: Boolean(generalInsights),
-      sessionSnapshots: sessionSnapshots.length,
-      openBook: openTrades.length,
-      openTradeReviews: deep.openTradeReviews || [],
-      trackerReview,
-      tracker,
-    });
-  } catch (error: any) {
-    console.error(`Pre-London Discord desk failed for ${symbol}:`, error);
-    // Best-effort failure notice to Discord
-    try {
-      if (webhookUrl) {
-        await postDiscordWebhook({
-          webhookUrl,
-          content: `⚠️ **${symbol} pre-London desk failed:** ${error?.message || 'unknown error'}`,
-        });
-      }
-    } catch {
-      // ignore
-    }
-    results.push({
-      success: false,
-      symbol,
-      error: error?.message || 'Pre-London desk failed',
-    });
   }
-  } // end symbol loop
 
-  const allOk = results.length > 0 && results.every((r) => r.success);
-  const anyOk = results.some((r) => r.success);
+  const allOk = results.length > 0 && results.every((result) => result.success);
+  const anyOk = results.some((result) => result.success);
   return res.status(allOk ? 200 : anyOk ? 207 : 500).json({
     success: allOk,
     symbols,

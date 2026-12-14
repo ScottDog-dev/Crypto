@@ -11,6 +11,14 @@ const EFFORTS: ReasoningEffort[] = ['low', 'medium', 'high', 'xhigh'];
 export const DEFAULT_DEEP_DIVE_MODEL = 'grok-4.7';
 export const DEFAULT_DEEP_DIVE_REASONING_EFFORT: ReasoningEffort = 'low';
 
+/**
+ * Discord desk only. docs.x.ai models guide (7 Dec 2026) lists Grok 4.7 as the
+ * flagship ($2 / $6 per 1M). `high` is that model's default full reasoning.
+ * The desk does not fall back to another model.
+ */
+export const DESK_GROK_MODEL = 'grok-4.7';
+export const DESK_GROK_REASONING_EFFORT: ReasoningEffort = 'high';
+
 export interface DeepDiveModelConfig {
   primaryModel: string;
   reasoningEffort: ReasoningEffort;

@@ -11,7 +11,8 @@ import {
   primaryCallTimeoutMs,
 } from '../_lib/deepDiveJobBudget.js';
 import { annotateSetupStatus, DEEP_DIVE_SETUP_STATUS_RULES } from '../_lib/deepDiveSetupStatus.js';
-import { buildPrimaryResponsesRequest, deepDiveCostUsd, resolveDeepDiveModelConfig, responsesToCompletion } from '../_lib/deepDiveModel.js';
+import { buildPrimaryResponsesRequest, deepDiveCostUsd, DESK_GROK_MODEL, DESK_GROK_REASONING_EFFORT, resolveDeepDiveModelConfig, responsesToCompletion } from '../_lib/deepDiveModel.js';
+import { averageTrueRange, finalizeDeskTrades } from '../_lib/deskStructureSetups.js';
 import { withScenarioFraming } from '../_lib/scenarioFraming.js';
 import { logAiOutputBounded } from '../_lib/aiOutputLog.js';
 
@@ -20,6 +21,16 @@ const AI_MIN_RISK_REWARD_RATIO = 1.5;
 const XAI_PRIMARY_MODEL = process.env.XAI_PRIMARY_MODEL || 'grok-4.6';
 const XAI_FALLBACK_MODEL = process.env.XAI_FALLBACK_MODEL || 'grok-4-1-fast-reasoning';
 const DEEP_DIVE_MODEL = resolveDeepDiveModelConfig();
+
+/** Discord desk: Grok call failed. Callers post a short note and no trade ideas. */
+export class DeskAnalysisUnavailableError extends Error {
+  detail: string;
+  constructor(detail: string) {
+    super("Today's analysis is unavailable");
+    this.name = 'DeskAnalysisUnavailableError';
+    this.detail = detail;
+  }
+}
 
 function extractTextContent(message: any): string {
   if (!message) return '';
@@ -459,6 +470,26 @@ async function fetchBarsForTF(symbol: string, tf: string, limit = 500) {
   throw lastError || new Error(`Failed to fetch ${tf} data`);
 }
 
+/** One kline fetch per timeframe. Optional frames fail soft so the desk still posts. */
+export async function fetchDeskTimeframes(
+  symbol: string,
+  required: string[],
+  optional: string[] = [],
+): Promise<Record<string, Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>>> {
+  const out: Record<string, any[]> = {};
+  const needed = Array.from(new Set([...required, ...optional]));
+  await Promise.all(needed.map(async (tf) => {
+    try {
+      out[tf] = await fetchBarsForTF(symbol, tf);
+    } catch (err: any) {
+      if (required.includes(tf)) throw err;
+      console.warn(`[desk] optional ${tf} bars unavailable for ${symbol}:`, err?.message || err);
+      out[tf] = [];
+    }
+  }));
+  return out;
+}
+
 function formatMacroPrice(n: number): string {
   if (!Number.isFinite(n)) return 'n/a';
   if (n >= 100) return n.toFixed(2);
@@ -517,19 +548,26 @@ function classifyMacroDistance(
  * Weekly + monthly areas of interest. Only nearby / approaching levels are
  * candidates for analysis or TP2. Far-away history is listed as IGNORE.
  */
-async function buildMacroContext(symbol: string): Promise<{ text: string; levels: string[] }> {
-  const [weekly, monthly] = await Promise.all([
-    fetchBarsForTF(symbol, '1w', 400).catch((err) => {
+async function buildMacroContext(
+  symbol: string,
+  prefetched?: { weekly: any[]; monthly: any[]; price?: number },
+): Promise<{ text: string; levels: string[] }> {
+  const weekly = prefetched
+    ? prefetched.weekly
+    : await fetchBarsForTF(symbol, '1w', 400).catch((err) => {
       console.warn(`[macro] weekly fetch failed for ${symbol}:`, err?.message || err);
       return [] as any[];
-    }),
-    fetchBarsForTF(symbol, '1M', 160).catch((err) => {
+    });
+  const monthly = prefetched
+    ? prefetched.monthly
+    : await fetchBarsForTF(symbol, '1M', 160).catch((err) => {
       console.warn(`[macro] monthly fetch failed for ${symbol}:`, err?.message || err);
       return [] as any[];
-    }),
-  ]);
+    });
 
-  const price = weekly.at(-1)?.close ?? monthly.at(-1)?.close;
+  const price = (prefetched?.price && prefetched.price > 0)
+    ? prefetched.price
+    : (weekly.at(-1)?.close ?? monthly.at(-1)?.close);
   if (!price) {
     return { text: 'MACRO CONTEXT: unavailable (no weekly/monthly bars).', levels: [] };
   }
@@ -596,13 +634,11 @@ async function buildMacroContext(symbol: string): Promise<{ text: string; levels
 function buildTargetsRule(higherTimeframe: string, lowerTimeframe: string): string {
   return (
     `9. REFERENCE LEVELS (targets field, TP1/TP2 are internal labels):\n` +
-    `   - First reference level = nearest valid opposing level of the CURRENT range/swing in the scenario direction ` +
-    `(range high for a bullish scenario, range low for a bearish scenario on ${higherTimeframe}/${lowerTimeframe}). Keep it local.\n` +
-    `   - Second reference level = next structural level on this scenario's path. A weekly/monthly magnet may be used ONLY if it is NEAR or APPROACHING ` +
-    `AND price could plausibly reach it without first reversing the other way past invalidation / the opposing range. ` +
-    `If the macro level is far, IGNORE it.\n` +
-    `   - If a macro level is getting close, mention it in analysis (and in tp2Rationale if you use it). If it is far, do not mention it.\n` +
-    `   - The illustrative distance ratio is measured to the first reference level.`
+    `   - Targets are real opposing swings or range edges on ${higherTimeframe}/${lowerTimeframe}, never a fixed percent of price.\n` +
+    `   - Start at the nearest opposing level. If the distance ratio to that level is under the minimum, step out to the next real opposing level and measure the ratio there.\n` +
+    `   - The second reference level is the next structural level beyond the one you used. A weekly/monthly magnet may be used ONLY if it is NEAR or APPROACHING ` +
+    `AND price could plausibly reach it without first reversing the other way past invalidation. If it is far, IGNORE it.\n` +
+    `   - If every real target is still under the minimum ratio, still return that best candidate with "tradeable": false and the measured riskRewardRatio. Do not return an empty bestTrades array only because the nearest level is too close.`
   );
 }
 
@@ -930,13 +966,17 @@ export async function runSystemDeepDive(options: {
   tradeHorizon?: string;
   minRiskReward?: number;
   minConfluence?: number;
-  /** When true (default for Discord), still return top priced ideas if strict gates empty. */
+  /** Ignored. The desk prices Grok's scenarios instead of soft-posting rejected ones. */
   softGates?: boolean;
   /**
    * Active tracker book (pending / armed / open / partial) for re-validation.
    * AI must return openTradeReviews keep|cancel for each id.
    */
   openTrades?: any[];
+  /** Candles already fetched for this run. When set, this function does not fetch them again. */
+  barsByTimeframe?: Record<string, any[]>;
+  /** Spot from that same snapshot. Prompt and setup math use this price. */
+  lockedSpot?: number;
 }): Promise<{
   multiTFInsights: any;
   bestTrades: any[];
@@ -974,23 +1014,42 @@ export async function runSystemDeepDive(options: {
   const minRiskReward = Number(options.minRiskReward ?? AI_MIN_RISK_REWARD_RATIO);
   const minConfluence = Number(options.minConfluence ?? 3);
   const counterTrendMinConfluence = minConfluence + 1;
-  const softGates = options.softGates !== false;
   const symbol = normalizeBinanceSpotSymbol(options.symbol);
   const openTrades = Array.isArray(options.openTrades) ? options.openTrades : [];
   const openBookBlock = formatOpenTradesForDeskPrompt(openTrades);
 
-  const requestedFrames = Array.from(new Set([lowerTimeframe, higherTimeframe]));
-  const barsByTimeframe = Object.fromEntries(
-    await Promise.all(requestedFrames.map(async (tf) => [tf, await fetchBarsForTF(symbol, tf)])),
-  ) as Record<string, any[]>;
+  const requestedFrames = Array.from(new Set([lowerTimeframe, higherTimeframe, '1h']));
+  let barsByTimeframe: Record<string, any[]>;
+  if (options.barsByTimeframe) {
+    barsByTimeframe = options.barsByTimeframe;
+    for (const tf of [lowerTimeframe, higherTimeframe]) {
+      if (!barsByTimeframe[tf]?.length) {
+        throw new Error(`Shared desk snapshot is missing ${tf} candles for ${symbol}`);
+      }
+    }
+    if (!barsByTimeframe['1h']?.length) {
+      barsByTimeframe = { ...barsByTimeframe, '1h': barsByTimeframe[lowerTimeframe] };
+    }
+  } else {
+    barsByTimeframe = Object.fromEntries(
+      await Promise.all(requestedFrames.map(async (tf) => [tf, await fetchBarsForTF(symbol, tf)])),
+    ) as Record<string, any[]>;
+  }
 
   const lowerData = computeIndicators(barsByTimeframe[lowerTimeframe]);
   const higherData = computeIndicators(barsByTimeframe[higherTimeframe]);
-  const macro = await buildMacroContext(symbol);
+  const lockedSpot = Number(options.lockedSpot) > 0 ? Number(options.lockedSpot) : Number(lowerData.currentPrice);
+  const macro = options.barsByTimeframe
+    ? await buildMacroContext(symbol, {
+      weekly: options.barsByTimeframe['1w'] ?? [],
+      monthly: options.barsByTimeframe['1M'] ?? [],
+      price: lockedSpot,
+    })
+    : await buildMacroContext(symbol);
 
   const fmtTF = (label: string, d: ReturnType<typeof computeIndicators>) => `
 **${label} (${label === higherTimeframe ? 'Higher TF bias' : 'Lower TF execution'}):**
-- Price: $${d.currentPrice}, ATR(14): $${d.atr}, RSI: ${d.rsi}, MACD hist: ${d.macd.histogram}${d.macd.crossover !== 'none' ? ` (${d.macd.crossover})` : ''}
+- Price: $${lockedSpot} (shared snapshot — quote this spot only), ATR(14): $${d.atr}, RSI: ${d.rsi}, MACD hist: ${d.macd.histogram}${d.macd.crossover !== 'none' ? ` (${d.macd.crossover})` : ''}
 - Stoch: %K ${d.stoch.k}, %D ${d.stoch.d}${d.stoch.crossover !== 'none' ? ` (${d.stoch.crossover})` : ''} | ADX: ${d.adx}
 - Volume Profile: POC $${d.poc} | VAH $${d.vah} | VAL $${d.val}
 - VWAP: $${d.vwap} | OBV: ${d.obv} | BOS: ${d.bos} | CHoCH: ${d.choch}
@@ -1015,6 +1074,7 @@ export async function runSystemDeepDive(options: {
   const dominantBias = htfBiasScore >= 2 ? 'BULLISH' : htfBiasScore <= -2 ? 'BEARISH' : 'NEUTRAL';
 
   const deepPrompt = `Symbol: ${symbol} | Multi-timeframe technical scenario search (educational, not advice)
+LOCKED SPOT: $${lockedSpot}. This is the only current price for this run. Do not quote any other spot.
 Dominant bias from ${higherTimeframe}: ${dominantBias}
 ${horizonPrompt}
 ${fmtTF(higherTimeframe, higherData)}
@@ -1047,15 +1107,15 @@ For EVERY setup listed above with an id, decide keep or cancel against CURRENT s
    - A wick through the entry zone is the sweep, not a cancel. Stay pending/armed until reclaim.
    - stopLoss is the scenario invalidation level. The tracker keeps that price; it does not move it to the wick.
    - The idea is invalid only if price closes through that stop, or the target already printed before confirm.
-8. INVALIDATION LEVEL (stopLoss field): place it beyond the origin swing of the unmitigated zone named in the data. LONG: below that origin. SHORT: above that origin. If the only valid invalidation level is inside half the lower-timeframe ATR, return an empty bestTrades array. Do not use a nearby wick or a percent of price.
+8. INVALIDATION LEVEL (stopLoss field): place it one step beyond a real swing (the zone origin, or the next swing if that origin is closer than half the 1h ATR). LONG: below that swing. SHORT: above that swing. Never use a fixed percent of price. Never add half an ATR on top of the swing. Do not return an empty bestTrades array only because the nearest swing is inside half an ATR — use the next real swing.
 ${buildTargetsRule(higherTimeframe, lowerTimeframe)}
 10. SCENARIO PROGRESS LEVEL (MANDATORY on every scenario, descriptive only): a structural level between confirmation and the first reference level at which the scenario would be considered progressing, and the revised invalidation level from then on. Fields: stopLiftTrigger + stopLiftTo + stopLiftRationale.
    - stopLiftTrigger: between the trigger level and the first reference level (bullish: above the trigger; bearish: below).
    - stopLiftTo: the revised invalidation level, usually the trigger level. Must be tighter than the original invalidation.
 11. CONFLUENCE SCORING: Fib OTE zone overlap, EMA proximity, OB alignment, swing pivot alignment, BOS/CHoCH, liquidity sweep, and trendline alignment each count as a confluence signal. More confluences = higher grade.
-12. Only include scenarios with an illustrative distance ratio ≥ ${minRiskReward} to TP1. With-trend setups need at least ${minConfluence} confirming signal${minConfluence === 1 ? '' : 's'}; counter-trend setups need at least ${counterTrendMinConfluence}.
-13. Return the valid standalone setup(s) you actually find. Do NOT force sequenced or linked scenarios. You MAY mention a natural flow into another zone in overallSummary, but never withhold a good standalone setup for lack of a second leg.
-14. If no valid scenario exists yet, return an empty bestTrades array. You MUST still deliver a full analysis in marketAnalysis (never leave it empty): structure, liquidity, momentum, at least one bullish and one bearish scenario with trigger/target/invalidation prices, and exactly what price must do to create a valid setup.
+12. Put a concrete scenario in bestTrades whenever a swing stop and an opposing level exist: entry, stopLoss, targets, and riskRewardRatio. Mark "tradeable": true only when the distance ratio to the target you kept is ≥ ${minRiskReward}. If it is not, still return that one best candidate with "tradeable": false and the measured ratio. With-trend notes need at least ${minConfluence} confirming signal${minConfluence === 1 ? '' : 's'}; counter-trend notes need at least ${counterTrendMinConfluence}. A short confluence list does not mean an empty bestTrades array.
+13. Return the standalone scenario(s) you actually find. Do NOT force sequenced or linked scenarios. You MAY mention a natural flow into another zone in overallSummary, but never withhold a good standalone scenario for lack of a second leg.
+14. Return an empty bestTrades array only when there is no swing to invalidate against and no opposing level to measure. You MUST still deliver a full analysis in marketAnalysis (never leave it empty): structure, liquidity, momentum, at least one bullish and one bearish scenario with trigger/target/invalidation prices, and exactly what price must do to create a valid setup.
 15. Expected hold should match the horizon (${tradeHorizonMeta.expectedHold}).
 16. Do not re-issue a scenario that duplicates an open-book setup you marked keep (same direction + similar entry).
 17. MACRO RELEVANCE: only discuss NEAR/APPROACHING weekly-monthly levels. Far history is IGNORE. Use a nearby macro level as the second reference level only if price can get there without first going the other way through invalidation.
@@ -1112,7 +1172,7 @@ Respond with ONLY valid JSON:
 }`;
 
   const systemContent =
-    `${traderMode.systemPrompt}\n\nYou are working in ${traderMode.label} mode across multiple timeframes with trade horizon ${tradeHorizonMeta.label} (expected hold ${tradeHorizonMeta.expectedHold}). Apply this mode's validity criteria: ${traderMode.validityCriteria}\n\n${horizonPrompt}\n\nHigher timeframe bias is directional context and the dominant destination, not a veto. Weekly/monthly magnets only matter if they are NEAR or APPROACHING and price can reach them without first reversing the other way; far-away history must be ignored. Favour with-trend scenarios, but allow counter-trend scenarios when local structure shifts and confluence are strong enough. Every trigger level needs a concrete justification appropriate to this mode — never simply the current price. Prefer conditional (pending) scenarios with triggerZone and triggerCondition when price has not reached the level yet. For this deep dive, 'approaching' a trigger zone includes any unmitigated zone within reach of the horizon: return it as a pending (setupStatus "pending") plan rather than zero setups just because no zone is being tagged right now. The invalidation level you publish is beyond the origin swing of the unmitigated zone. If that invalidation level is inside half the lower-timeframe ATR, do not return the scenario. Always include entryConfirmType/entryConfirmLevel (prefer reclaim after zone touch — a straight-through spike does not confirm) and stopLiftTrigger + stopLiftTo as descriptive scenario-progress levels before the first reference level. When an OPEN BOOK is provided, re-validate every id with openTradeReviews (keep|cancel) before proposing new scenarios in bestTrades; cancel stale/broken zones. Respect the user's settings: minimum illustrative distance ratio ${minRiskReward}:1 to the first reference level, minimum confluence ${minConfluence}, and require one extra confluence for counter-trend setups. Fib OTE zone (0.382-0.705), EMA proximity, OB alignment, swing pivots, BOS/CHoCH, liquidity sweeps, and trendline alignment all count as confluence signals. Return valid standalone scenarios; do not force sequencing. Always respond with valid JSON only.`;
+    `${traderMode.systemPrompt}\n\nYou are working in ${traderMode.label} mode across multiple timeframes with trade horizon ${tradeHorizonMeta.label} (expected hold ${tradeHorizonMeta.expectedHold}). Apply this mode's validity criteria: ${traderMode.validityCriteria}\n\n${horizonPrompt}\n\nHigher timeframe bias is directional context and the dominant destination, not a veto. Weekly/monthly magnets only matter if they are NEAR or APPROACHING and price can reach them without first reversing the other way; far-away history must be ignored. Favour with-trend scenarios, but allow counter-trend scenarios when local structure shifts and confluence are strong enough. Every trigger level needs a concrete justification appropriate to this mode — never simply the current price. Prefer conditional (pending) scenarios with triggerZone and triggerCondition when price has not reached the level yet. For this deep dive, 'approaching' a trigger zone includes any unmitigated zone within reach of the horizon: return it as a pending (setupStatus "pending") plan rather than zero setups just because no zone is being tagged right now. The invalidation level you publish sits beyond a real swing (the next swing when the nearest is inside half the 1h ATR). Never use a fixed percent of price. If the nearest opposing level is too close for the minimum distance ratio, step the first reference level out to the next real opposing level. If it still misses, return that best candidate with tradeable false and the measured ratio instead of an empty list. Always include entryConfirmType/entryConfirmLevel (prefer reclaim after zone touch — a straight-through spike does not confirm) and stopLiftTrigger + stopLiftTo as descriptive scenario-progress levels before the first reference level. When an OPEN BOOK is provided, re-validate every id with openTradeReviews (keep|cancel) before proposing new scenarios in bestTrades; cancel stale/broken zones. Respect the user's settings: minimum illustrative distance ratio ${minRiskReward}:1 to the first reference level, minimum confluence ${minConfluence}, and require one extra confluence for counter-trend setups. Fib OTE zone (0.382-0.705), EMA proximity, OB alignment, swing pivots, BOS/CHoCH, liquidity sweeps, and trendline alignment all count as confluence signals. Return valid standalone scenarios; do not force sequencing. Always respond with valid JSON only.`;
 
   const openai = new OpenAI({
     baseURL: 'https://api.x.ai/v1',
@@ -1120,11 +1180,23 @@ Respond with ONLY valid JSON:
     timeout: 250000,
   });
 
-  // No fallback model: a failed primary fails the run.
-  const resp = await (openai as any).responses.create(
-    buildPrimaryResponsesRequest(DEEP_DIVE_MODEL, systemContent, deepPrompt, 16000),
-  );
-  const completion: any = responsesToCompletion(resp);
+  // Desk uses one flagship Grok call at full reasoning. No cheaper fallback.
+  const deskModel = {
+    primaryModel: (process.env.XAI_DEEP_DIVE_MODEL || '').trim() || DESK_GROK_MODEL,
+    reasoningEffort: DESK_GROK_REASONING_EFFORT,
+  };
+  console.log(`Desk Grok ${deskModel.primaryModel} reasoning=${deskModel.reasoningEffort} (no fallback model)`);
+  let completion: any;
+  try {
+    const resp = await (openai as any).responses.create(
+      buildPrimaryResponsesRequest(deskModel, systemContent, deepPrompt, 16000),
+    );
+    completion = responsesToCompletion(resp);
+  } catch (modelError: any) {
+    const detail = modelError?.message || 'Grok request failed';
+    console.error(`Desk Grok ${deskModel.primaryModel} failed (no fallback):`, detail);
+    throw new DeskAnalysisUnavailableError(detail);
+  }
 
   const inputTokens = completion.usage?.prompt_tokens || 0;
   const outputTokens = completion.usage?.completion_tokens || 0;
@@ -1132,6 +1204,7 @@ Respond with ONLY valid JSON:
 
   let multiTFInsights: any = null;
   let bestTrades: any[] = [];
+  let modelCandidates: any[] = [];
   let openTradeReviews: any[] = [];
   let gatesRelaxed = false;
   let rawTradeCount = 0;
@@ -1165,106 +1238,10 @@ Respond with ONLY valid JSON:
     }
     const rawTrades = Array.isArray(parsed.bestTrades) ? parsed.bestTrades : [];
     rawTradeCount = rawTrades.length;
-
-    const scored = rawTrades
-      .map((t: any) => {
-        const entryNum = parseFloat(String(t.entry).replace(/[^0-9.-]/g, '')) || 0;
-        const slNum = parseFloat(String(t.stopLoss).replace(/[^0-9.-]/g, '')) || 0;
-        const targets = Array.isArray(t.targets) ? t.targets : [];
-        const tp1Num = parseFloat(String(targets[0]).replace(/[^0-9.-]/g, '')) || 0;
-        const risk = Math.abs(entryNum - slNum);
-        const reward = Math.abs(tp1Num - entryNum);
-        const rr = risk > 0 && reward > 0 ? reward / risk : 0;
-        const derivedRelationship =
-          t.htfRelationship === 'counter-trend' || t.htfRelationship === 'with-trend'
-            ? t.htfRelationship
-            : ((dominantBias === 'BULLISH' && t.direction === 'LONG') || (dominantBias === 'BEARISH' && t.direction === 'SHORT')
-                ? 'with-trend'
-                : 'counter-trend');
-        const confluenceCount = Array.isArray(t.confluenceSignals)
-          ? t.confluenceSignals.length
-          : Number(t.confluenceCount ?? 0);
-        const dir = String(t.direction || '').toUpperCase();
-        const pricesValid =
-          entryNum > 0 &&
-          slNum > 0 &&
-          tp1Num > 0 &&
-          (dir !== 'LONG' || (slNum < entryNum && tp1Num > entryNum)) &&
-          (dir !== 'SHORT' || (slNum > entryNum && tp1Num < entryNum));
-        return {
-          ...t,
-          direction: dir === 'SHORT' ? 'SHORT' : dir === 'LONG' ? 'LONG' : t.direction,
-          htfRelationship: derivedRelationship,
-          confluenceCount,
-          riskRewardRatio: parseFloat(rr.toFixed(2)),
-          _rr: rr,
-          _requiredConfluence: derivedRelationship === 'counter-trend' ? counterTrendMinConfluence : minConfluence,
-          _pricesValid: pricesValid,
-        };
-      })
-      .filter((t: any) => t._pricesValid);
-
-    const gated = scored
-      .filter((t: any) => t._rr >= minRiskReward && t.confluenceCount >= t._requiredConfluence)
-      .sort((a: any, b: any) => b._rr - a._rr);
-
-    let chosen = gated;
-    if (!chosen.length && softGates && scored.length) {
-      gatesRelaxed = true;
-      chosen = [...scored].sort((a: any, b: any) => b._rr - a._rr).slice(0, 2);
-      chosen = chosen.map((t: any) => ({
-        ...t,
-        grade: t.grade || 'C',
-        reasoning: `${t.reasoning || 'Setup idea'} [Desk note: did not fully clear R:R/confluence gates — review carefully.]`,
-      }));
-      console.warn(
-        `System deep-dive: ${rawTradeCount} raw / ${scored.length} priced / 0 gated — soft-posting top ${chosen.length}`,
-      );
-    }
-
-    const minStopDist = (parseFloat(lowerData.atr) || 0) * 0.5;
-    if (minStopDist > 0) {
-      const before = chosen.length;
-      chosen = chosen.filter((t: any) => {
-        const entryNum = parseFloat(String(t.entry).replace(/[^0-9.-]/g, '')) || 0;
-        const slNum = parseFloat(String(t.stopLoss).replace(/[^0-9.-]/g, '')) || 0;
-        return Math.abs(entryNum - slNum) >= minStopDist;
-      });
-      if (before && !chosen.length) {
-        console.warn(`System deep-dive: dropped ${before} setup(s) inside half an ATR (${minStopDist})`);
-      }
-    }
-
-    bestTrades = annotateSetupStatus(
-      chosen
-        .map(({ _rr, _requiredConfluence, _pricesValid, ...t }: any) => t)
-        .slice(0, 2),
-      Number(lowerData.currentPrice),
-      parseFloat(lowerData.atr) || 0,
-    );
-
-    // Ensure multiTFInsights has something readable when model returned trades only
-    if (!multiTFInsights || typeof multiTFInsights !== 'object') {
-      multiTFInsights = {
-        overallSummary: bestTrades.length
-          ? `Deep-dive found ${bestTrades.length} setup idea(s) for ${symbol}. Review structure before acting.`
-          : `Deep-dive completed for ${symbol}; no fully qualified setup. Watch nearby structural levels.`,
-        [higherTimeframe]: {
-          summary: `HTF bias score context: ${dominantBias}. Price near $${higherData.currentPrice}.`,
-          bias: dominantBias,
-          keyLevels: [],
-        },
-        [lowerTimeframe]: {
-          summary: `LTF execution frame. Price near $${lowerData.currentPrice}.`,
-          bias: dominantBias,
-          keyLevels: [],
-        },
-      };
-    } else if (!multiTFInsights.overallSummary) {
-      multiTFInsights.overallSummary = bestTrades.length
-        ? `Deep-dive returned ${bestTrades.length} setup idea(s).`
-        : 'Deep-dive completed with no gated setups.';
-    }
+    modelCandidates = rawTrades.filter((trade: any) => {
+      const dir = String(trade?.direction || '').toUpperCase();
+      return dir === 'LONG' || dir === 'SHORT';
+    });
   } catch (parseError) {
     console.error('System deep-dive parse failed:', parseError);
     // On parse failure, keep all open trades (do not mass-cancel)
@@ -1273,6 +1250,47 @@ Respond with ONLY valid JSON:
       action: 'keep',
       reason: 'Parse failure — default keep',
     }));
+  }
+
+  const bars1h = barsByTimeframe['1h']?.length ? barsByTimeframe['1h'] : barsByTimeframe[lowerTimeframe];
+  const atr1h = averageTrueRange(bars1h);
+  const priced = finalizeDeskTrades({
+    modelTrades: modelCandidates,
+    spot: lockedSpot,
+    atr1h,
+    bars1h,
+    barsHigher: barsByTimeframe[higherTimeframe] || [],
+    higherTimeframe,
+    minRiskReward,
+  });
+  gatesRelaxed = priced.watchOnly;
+  bestTrades = annotateSetupStatus(priced.trades, lockedSpot, atr1h || parseFloat(lowerData.atr) || 0);
+  if (rawTradeCount && !bestTrades.length) {
+    console.warn(`System deep-dive: ${rawTradeCount} Grok idea(s) did not match this snapshot's swings`);
+  }
+
+  if (!multiTFInsights || typeof multiTFInsights !== 'object') {
+    multiTFInsights = {
+      overallSummary: bestTrades.length
+        ? `Deep-dive found ${bestTrades.length} scenario(s) for ${symbol}.`
+        : `Deep-dive completed for ${symbol}. No scenario matched the snapshot swings.`,
+      [higherTimeframe]: {
+        summary: `HTF bias score context: ${dominantBias}. Spot $${lockedSpot}.`,
+        bias: dominantBias,
+        keyLevels: [],
+      },
+      [lowerTimeframe]: {
+        summary: `LTF execution frame. Spot $${lockedSpot}.`,
+        bias: dominantBias,
+        keyLevels: [],
+      },
+    };
+  } else if (!multiTFInsights.overallSummary) {
+    multiTFInsights.overallSummary = bestTrades.some((trade: any) => trade.tradeable !== false)
+      ? `Deep-dive returned ${bestTrades.filter((trade: any) => trade.tradeable !== false).length} priced scenario(s).`
+      : bestTrades.length
+        ? 'Deep-dive returned a candidate that does not clear the distance-ratio gate.'
+        : 'Deep-dive completed with no priced scenario.';
   }
 
   if (multiTFInsights && typeof multiTFInsights === 'object') {

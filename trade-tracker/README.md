@@ -9,7 +9,8 @@ Always-on worker for Discord / AI desk setups:
 
 ## Host
 
-Designed for spare server `5.78.142.246` (`/opt/trade-tracker`, port **3101**).
+Public base URL: `https://signet.falcon-fpl.com/tracker` (health at `/health`, API at `/api/...`).
+The process still listens on port **3101** on the host.
 
 ## Deploy
 
