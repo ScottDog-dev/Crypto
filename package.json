@@ -76,7 +76,7 @@
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
     "@vercel/functions": "^3.10.3",
-    "@vercel/node": "^5.5.13",
+    "@vercel/node": "^40.0.0",
     "autoprefixer": "^10.4.22",
     "axios": "^1.20.0",
     "bcryptjs": "^2.4.3",
