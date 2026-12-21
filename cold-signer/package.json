@@ -44,7 +44,7 @@
     "vite": "^6.4.4",
     "vite-plugin-pwa": "^1.0.3",
     "vite-plugin-wasm": "^3.6.0",
-    "terser": "^5.39.0"
+    "terser": "^5.51.4"
   },
   "overrides": {
     "@babel/core": "^7.29.6",
